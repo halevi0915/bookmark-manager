@@ -136,6 +136,7 @@ a { color: var(--accent); }
 }
 .tabs {
   display: flex;
+  justify-content: center;
   gap: 0.25rem;
   max-width: 1000px;
   margin: 0 auto;
@@ -562,6 +563,10 @@ button.btn:hover,
 
 .col-cards { display: flex; flex-direction: column; gap: 0.5rem; min-height: 30px; }
 .col-cards .card {
+  display: flex;
+  align-items: flex-start;
+  justify-content: space-between;
+  gap: 0.4rem;
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius);
@@ -574,7 +579,22 @@ button.btn:hover,
   border-color: var(--accent);
   transform: translateY(-1px);
 }
-.card-name { font-size: 0.9rem; word-break: break-word; }
+.card-name { font-size: 0.9rem; word-break: break-word; flex: 1 1 auto; min-width: 0; }
+.card-delete {
+  background: none;
+  border: 1px solid transparent;
+  border-radius: var(--radius);
+  color: var(--muted);
+  cursor: pointer;
+  font-size: 0.72rem;
+  line-height: 1;
+  padding: 0.15rem 0.35rem;
+  flex: 0 0 auto;
+  opacity: 0;
+  transition: color 0.15s ease, border-color 0.15s ease, opacity 0.15s ease;
+}
+.col-cards .card:hover .card-delete { opacity: 1; }
+.card-delete:hover { color: var(--danger); border-color: var(--danger); }
 
 .add-card-btn {
   background: transparent;
@@ -676,6 +696,24 @@ button.btn:hover,
   transition: border-color 0.15s ease;
 }
 .detail-desc:focus, .detail-title:focus { outline: none; border-color: var(--accent); }
+.detail-actions {
+  display: flex;
+  justify-content: flex-end;
+  border-top: 1px solid var(--border);
+  padding-top: 0.75rem;
+}
+.detail-delete {
+  background: none;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--muted);
+  cursor: pointer;
+  font-family: var(--sans);
+  font-size: 0.82rem;
+  padding: 0.4rem 0.8rem;
+  transition: color 0.15s ease, border-color 0.15s ease;
+}
+.detail-delete:hover { color: var(--danger); border-color: var(--danger); }
 
 /* ---------- server dashboard (dense, read-only host metrics) ---------- */
 .server-dash { width: 100%; }

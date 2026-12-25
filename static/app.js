@@ -323,13 +323,33 @@ function queueBoardSave() {
   saveBoard();
 }
 
+function deleteCard(card) {
+  board.cards = board.cards.filter((c) => c.id !== card.id);
+  renderBoard();
+  queueBoardSave();
+}
+
 function cardEl(card) {
   const nameEl = el("span", { class: "card-name", text: card.name });
+  const delBtn = el("button", {
+    class: "card-delete",
+    type: "button",
+    title: "delete card",
+    text: "\u2715",
+  });
+  // Isolate the delete control: no drag start, no detail modal, no navigation.
+  delBtn.addEventListener("mousedown", (e) => e.stopPropagation());
+  delBtn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    deleteCard(card);
+  });
+
   const node = el("div", {
     class: "card",
     draggable: true,
     dataset: { cardId: card.id },
-  }, [nameEl]);
+  }, [nameEl, delBtn]);
 
   // Suppress the trailing synthetic click that fires after a drag released on
   // the origin card. `dragend` clears the `dragging` class before that click,
@@ -394,6 +414,12 @@ function openCardDetail(card) {
   const closeBtn = el("button", { class: "detail-close", type: "button", text: "\u2715", title: "Close" });
   closeBtn.addEventListener("click", closeCardDetail);
 
+  const deleteBtn = el("button", { class: "detail-delete", type: "button", text: "delete card" });
+  deleteBtn.addEventListener("click", () => {
+    deleteCard(card);
+    closeCardDetail();
+  });
+
   const panel = el("div", { class: "card-detail" }, [
     el("div", { class: "detail-head" }, [
       el("span", { class: "detail-label", text: "card" }),
@@ -402,6 +428,7 @@ function openCardDetail(card) {
     titleIn,
     el("label", { class: "detail-sub", text: "description" }),
     descIn,
+    el("div", { class: "detail-actions" }, [deleteBtn]),
   ]);
   panel.addEventListener("click", (e) => e.stopPropagation());
 
@@ -504,7 +531,25 @@ function columnEl(column) {
     dataset: { columnId: column.id },
   }, [header, cardsWrap, addBtn]);
 
-  // Drop target.
+  // Given the pointer Y, find the first card in this column whose vertical
+  // midpoint sits below the cursor; the dragged card should be inserted
+  // before it. Returns null when the cursor is below every card (append to
+  // the bottom of the column). The dragged source card is skipped so it does
+  // not interfere with its own position while hovering its origin column.
+  const cardAfterPointer = (clientY, draggingId) => {
+    const siblings = $$(".card", cardsWrap).filter(
+      (c) => c.dataset.cardId !== draggingId,
+    );
+    for (const sib of siblings) {
+      const rect = sib.getBoundingClientRect();
+      if (clientY < rect.top + rect.height / 2) return sib;
+    }
+    return null;
+  };
+
+  // Drop target. The whole column (header, cards, empty space below the last
+  // card, and the add-card button) is a valid drop zone because the handlers
+  // live on the column node and preventDefault runs for the full region.
   colNode.addEventListener("dragover", (e) => {
     e.preventDefault();
     e.dataTransfer.dropEffect = "move";
@@ -519,11 +564,35 @@ function columnEl(column) {
     colNode.classList.remove("drop-target");
     const cardId = e.dataTransfer.getData("text/plain");
     const card = board.cards.find((c) => c.id === cardId);
-    if (card && card.columnId !== column.id) {
-      card.columnId = column.id;
-      renderBoard();
-      queueBoardSave();
+    if (!card) return;
+
+    // Which existing card (in this column) should the dragged one land before?
+    // null means "append to the bottom of this column".
+    const afterEl = cardAfterPointer(e.clientY, cardId);
+    const refId = afterEl ? afterEl.dataset.cardId : null;
+
+    // Remove the dragged card from its current slot, then re-insert it into
+    // board.cards at the absolute index that makes it land at the intended
+    // position once the array is filtered to this column. Within-column order
+    // is derived from board.cards order, so we splice relative to the
+    // reference card object (or the column's last card for append).
+    board.cards = board.cards.filter((c) => c.id !== card.id);
+    card.columnId = column.id;
+
+    let insertAt;
+    if (refId) {
+      insertAt = board.cards.findIndex((c) => c.id === refId);
+    } else {
+      // Append: place after the last remaining card of this column, or, if the
+      // column is otherwise empty, at the end of the whole array.
+      let lastIdx = -1;
+      board.cards.forEach((c, i) => { if (c.columnId === column.id) lastIdx = i; });
+      insertAt = lastIdx === -1 ? board.cards.length : lastIdx + 1;
     }
+    board.cards.splice(insertAt, 0, card);
+
+    renderBoard();
+    queueBoardSave();
   });
 
   return colNode;
