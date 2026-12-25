@@ -1,42 +1,68 @@
 # Dashboard
 
 A personal browser-homepage / new-tab dashboard for a single user on a private
-network. Built with FastAPI serving one page shell plus a small JSON API, with a
-vanilla JS/CSS frontend. Dark-only, monospace, tab-based. Designed to run on a
-home server and be reached from your laptop over Tailscale.
+network. A FastAPI backend serves one page shell plus a small JSON API; the
+frontend is vanilla JS and CSS (no framework, no build step). The look is
+dark-only, monospace, with a neon-green accent and a tab-based layout. It is
+meant to run on a home server and be reached from your other devices over
+Tailscale.
 
 ## Features
 
 Tabs: **Welcome**, **Bookmarks**, **Board**, **Server**, **Settings**.
 
-- **Welcome**: a big monospace clock and date, plus preview cards linking to the
-  other tabs. An optional boot animation (off by default) plays on load and can
-  be skipped.
+- **Welcome**: a big neon monospace clock and full date, plus preview cards that
+  link through to the Bookmarks, Board, and Server tabs. In place of the old
+  time-of-day greeting there is now an **online/offline connectivity indicator**
+  (a dot and a terse label: `connecting…`, `online`, or `offline`) driven by the
+  shared connectivity state described under Connectivity below. An optional boot
+  animation plays on load; it is off by default and is skippable (click, any
+  key, or the skip button).
 - **Bookmarks**: a full-width, category-grouped list of links. It accepts ANY
-  url verbatim with no friction and no scheme restrictions (`https://`,
-  `magnet:`, `custom://`, and so on).
-- **Board**: a Jira-like kanban. Columns can be added, renamed, and removed;
-  cards carry a description you can open for detail. Cards move between columns
-  with native HTML5 drag and drop (no library) and the board autosaves.
-- **Server**: a dense live host dashboard via `psutil` reporting REAL HOST stats
-  (per-core CPU, memory and swap, all disks, network I/O, load average, uptime,
-  hostname and platform). It reports the real host both when the app runs
-  directly on the host and when it runs via `docker compose` (the compose file
-  mounts the host `/proc`, `/sys`, and `/` read-only and shares the host PID and
-  network namespaces - see the Docker section). A refresh ring with a countdown
-  auto-refreshes about once a second. These are read-only metrics; there is no
-  shell or command execution.
-- **Settings**: export / import of all state, plus a few real, applied controls:
-  accent color, server refresh interval, and the boot-animation toggle.
+  url verbatim, with no scheme restriction and no validation (`https://`,
+  `magnet:`, `custom://`, and so on are all stored as-is). Add, edit, and delete
+  entries; changes autosave.
+- **Board**: a Jira-like kanban. Add, rename, and remove columns; each card has
+  a title and a description you open in a detail view. Cards move with native
+  HTML5 drag and drop (no library), and you can drop a card at a specific
+  position within a column or let it fall to the bottom. Delete cards from the
+  card itself or the detail view. The board autosaves (debounced).
+- **Server**: a dense, live, read-only HOST dashboard built from `psutil`. It
+  reports per-core CPU (plus logical/physical core counts, frequency, and load
+  average), memory and swap, physical disks and their fullness, network I/O with
+  live throughput and per-interface addresses, load average, uptime, boot time,
+  process count, hostname, and platform. The layout is an overview "hero" band
+  of large dials (CPU %, RAM %, load 1m, uptime) above calmer detail sections,
+  with inline sparklines for CPU, RAM, and network throughput and a refresh ring
+  with a countdown. When the server cannot be reached the tab shows a large
+  **OFFLINE** screen and recovers automatically when the server returns. These
+  are read-only metrics only; there is no shell or command execution.
+- **Settings**: export / import of all state, plus three real, applied controls:
+  - **accent color** — the neon accent used across the dashboard (and the glow);
+    applies live and is saved.
+  - **refresh interval** — how often the live metrics refresh. It also governs
+    the global online/offline heartbeat (see Connectivity). Stored under the
+    settings key `serverRefreshMs`.
+  - **boot animation** toggle — whether the short boot animation plays on load
+    (default off).
+  - **Export is disabled while offline** (the export control greys out and shows
+    an `offline` indicator); import is always available.
+- **Connectivity / live updates**: the app runs a single always-on heartbeat for
+  the life of the page. On every tab it polls `/api/server-info` once per refresh
+  interval and maintains one shared online/offline state. The Welcome indicator,
+  the Settings export gating, and the Server tab all reflect that same state. It
+  keeps retrying while offline and recovers automatically when the server
+  returns. When the browser tab is backgrounded the heartbeat pauses, and it
+  re-checks immediately when you return to the tab.
 
 Not included, by design:
 
 - **No weather.**
-- **No command / control panel and no shell execution of any kind.** There is
-  no endpoint that runs commands; `/api/server-info` only reads metrics.
+- **No command / control panel and no shell execution of any kind.** No endpoint
+  runs commands; `/api/server-info` only reads metrics.
 - **No authentication** (see the Security / Exposure section below).
 
-## Data format
+## Data / storage
 
 All state lives in a single consolidated file, `data/state.json`. It is created
 at runtime and is the only "database." Export downloads this document and import
@@ -63,20 +89,43 @@ Schema shape:
 }
 ```
 
-- `bookmarks` — the bookmark entries (id, url, name, category).
-- `board` — `columns` (id + name) and `cards` (id, owning `columnId`, name,
-  description). A card whose column no longer exists is reassigned to the first
-  column rather than dropped.
-- `settings` — UI preferences applied client-side: `accent` (hex accent color,
-  default `#39d98a`), `serverRefreshMs` (Server-tab refresh interval in
-  milliseconds, default `1000`), and `bootAnimation` (whether the boot
-  animation plays on load, default `false`).
+- `bookmarks` — the bookmark entries (`id`, `url`, `name`, `category`). On a
+  fresh install this is an empty list.
+- `board` — `columns` (`id` + `name`) and `cards` (`id`, owning `columnId`,
+  `name`, `description`). A fresh install seeds the three default columns
+  (`To Do`, `Doing`, `Done`) and no cards. A card whose column no longer exists
+  is reassigned to the first column rather than dropped.
+- `settings` — UI preferences applied client-side. It starts empty and fills in
+  as you change controls: `accent` (hex accent color, the UI default is
+  `#39d98a`), `serverRefreshMs` (live-metrics / heartbeat interval in
+  milliseconds, the UI default is `1000`), and `bootAnimation` (whether the boot
+  animation plays on load, default `false`). Only these three keys are accepted;
+  unknown keys are ignored.
 
-Export (`GET /api/export`) downloads this state as `dashboard-state.json`.
-Import (`POST /api/import`) accepts the same JSON (multipart upload or raw body)
-and merges it over the defaults.
+Export (`GET /api/export`) downloads the full state as `dashboard-state.json`.
+Import (`POST /api/import`) accepts the same JSON as either a multipart upload
+(field name `file`) or a raw JSON request body. The imported object is merged
+over the defaults: known top-level keys (`bookmarks`, `board`, `settings`)
+replace the current ones and any retired keys are dropped. Malformed JSON (or a
+non-object top level) is rejected with HTTP 400.
 
-## Getting started
+## Configuration
+
+All configuration is through environment variables, read in `main.py`:
+
+| Variable    | Default           | Meaning                                                                                           |
+|-------------|-------------------|---------------------------------------------------------------------------------------------------|
+| `APP_HOST`  | `127.0.0.1`       | Interface the app binds when run directly (`python main.py`). Non-wildcard by default.            |
+| `APP_PORT`  | `8000`            | Port to listen on.                                                                                |
+| `DATA_FILE` | `data/state.json` | Path to the consolidated state file.                                                              |
+| `HOST_PROC` | unset             | Path to the host's procfs mounted in the container (e.g. `/host/proc`). Points `psutil` at the host so CPU / memory / load / process metrics reflect the host. Ignored (psutil defaults) when unset or not a directory. |
+| `HOST_ROOT` | unset             | Path to the host root mounted in the container (e.g. `/host/root`). Disk usage is measured against it and reported mountpoints are mapped back to real host paths. Ignored (container/host's own filesystem) when unset. |
+
+`HOST_PROC` / `HOST_ROOT` exist for the Docker host-metrics mode; they are set
+by `docker-compose.yml`. When unset, `psutil` reports whatever filesystem and
+process table the process can see directly.
+
+## Running
 
 ### Clone
 
@@ -85,10 +134,7 @@ git clone https://github.com/halevi0915/bookmark-manager.git
 cd bookmark-manager
 ```
 
-### Run directly on the host (primary, recommended)
-
-This is the intended way to run it. Running on the host is what makes
-`/api/server-info` report the REAL host's CPU, memory, disk, and uptime.
+### Directly on the host
 
 ```bash
 python -m venv .venv
@@ -103,43 +149,42 @@ uvicorn main:app
 
 Then open http://127.0.0.1:8000
 
-#### Bind address and port
-
-The bind is configured by environment variables, both non-wildcard by default:
-
-| Variable   | Default     | Meaning                              |
-|------------|-------------|--------------------------------------|
-| `APP_HOST` | `127.0.0.1` | Interface to bind (non-wildcard)     |
-| `APP_PORT` | `8000`      | Port to listen on                    |
-
-`APP_HOST` defaults to `127.0.0.1` on purpose: out of the box the app is only
-reachable from the machine it runs on.
-
-To reach the dashboard from your laptop over Tailscale, bind the server's
-Tailscale IP (find it with `tailscale ip -4`):
+The bind defaults to `127.0.0.1` (`APP_HOST`), so out of the box the app is only
+reachable from the machine it runs on. To reach the dashboard from another
+device over Tailscale, bind the server's Tailscale IP (find it with
+`tailscale ip -4`):
 
 ```bash
 APP_HOST=100.x.y.z APP_PORT=8000 python main.py
 ```
 
-Then from your laptop (also on the tailnet) open `http://100.x.y.z:8000`,
-substituting your server's Tailscale IP. Bind the Tailscale interface, not a
-public one. See Security / Exposure below.
+Then from a device on the same tailnet open `http://100.x.y.z:8000`. Bind the
+Tailscale interface, not a public one. See Security / Exposure below.
 
-### Run with Docker
+Run directly on the host and `/api/server-info` already reports the real host's
+metrics without any `HOST_PROC` / `HOST_ROOT` setup, because `psutil` reads the
+machine it runs on directly.
 
-There are two run modes. The Ubuntu-server mode is the primary, intended
-deployment; the local/WSL mode is an opt-in override for testing the UI.
+### Docker (primary deployment)
+
+There are two run modes. The Ubuntu-server mode is the intended deployment; the
+local / WSL mode is an opt-in override for testing the UI.
 
 **Ubuntu server (real host metrics):**
 
 ```bash
-docker compose up --build
+docker compose up --build          # add -d to run detached
 ```
 
-Uses `docker-compose.yml` as-is (host networking, host PID, host `/proc`,`/sys`,`/`
-mounts), so `/api/server-info` reports REAL host metrics and the app is reachable
-at the server's Tailscale IP on port 8000.
+This uses `docker-compose.yml` as-is: it mounts the host `/proc`, `/sys`, and
+`/` read-only, sets `HOST_PROC=/host/proc` and `HOST_ROOT=/host/root`, shares
+the host PID namespace (`pid: host`), and shares the host network namespace
+(`network_mode: host`). As a result `/api/server-info` reports REAL host
+metrics, and the app binds the host's interfaces directly (including Tailscale),
+reachable at the server's Tailscale IP on port 8000. There is no `ports:`
+mapping because host networking ignores it. State persists to
+`./data/state.json` on the host via the `./data` bind mount, so it survives
+rebuilds.
 
 **Local / WSL testing (container metrics, reachable at localhost):**
 
@@ -148,33 +193,74 @@ docker compose -f docker-compose.yml -f docker-compose.override.local.yml up --b
 ```
 
 Reachable at `http://localhost:8000`. In this mode the Server tab shows the
-CONTAINER's own stats, not host metrics: Docker Desktop on WSL2 runs the base
-file's `network_mode: host` inside the Docker VM's network namespace, so the app
-is not reachable at `localhost:8000` and host `/proc`,`/sys`,`/` are the VM's, not
-your machine's. The override switches to bridge networking with a `8000:8000`
-port mapping and empties `HOST_PROC`/`HOST_ROOT` so the app falls back to its own
-psutil view. The override is a separate file (not `docker-compose.override.yml`)
-on purpose, so Docker does not auto-merge it into the server deployment; you must
-pass it explicitly with `-f`.
+CONTAINER's own stats, not host metrics. The reason: Docker Desktop on WSL2 runs
+the base file's `network_mode: host` inside the Docker VM's network namespace,
+so the app is not reachable at `localhost:8000` and the host `/proc`, `/sys`,
+`/` would be the VM's, not your machine's. The override switches to bridge
+networking with an `8000:8000` port mapping and empties `HOST_PROC` / `HOST_ROOT`
+so the app falls back to its own psutil view. The override is a separate file
+(not `docker-compose.override.yml`) on purpose, so Docker does not auto-merge it
+into the server deployment; you must pass it explicitly with `-f`.
 
-The rest of this section describes the default (Ubuntu server) mode. The compose
-file makes real host metrics work by:
+## Deploy to an Ubuntu server (autostart runbook)
 
-- **Host mounts (read-only):** `/proc:/host/proc:ro`, `/sys:/host/sys:ro`, and
-  `/:/host/root:ro`, alongside the persistent `./data:/app/data` state volume.
-- **Env vars:** `HOST_PROC=/host/proc` and `HOST_ROOT=/host/root` point the app
-  at the mounted host paths; `DATA_FILE=/app/data/state.json` keeps state on the
-  `./data` volume.
-- **`pid: host`:** shares the host PID namespace so process and boot metrics
-  reflect the host.
-- **`network_mode: host`:** shares the host network namespace, so the app binds
-  the host's interfaces directly.
+### Prerequisites
 
-There is no `ports:` mapping because host networking ignores it. With host
-networking the app is reachable at the host's Tailscale IP on the app port
-(8000). State persists to `./data/state.json` on the host via the `./data`
-volume. Keep this behind Tailscale / the host firewall, never on a public
-interface. See Security / Exposure below.
+- Docker Engine with the Compose plugin (`docker compose ...`) installed on the
+  Ubuntu server.
+- Tailscale installed and connected (`tailscale up`) on the server.
+
+### Steps
+
+```bash
+# 1. Clone on the server
+git clone https://github.com/halevi0915/bookmark-manager.git
+cd bookmark-manager
+
+# 2. Build and start detached
+docker compose up -d --build
+
+# 3. Verify it is running and healthy
+docker compose ps          # STATUS should show "Up ... (healthy)" once the healthcheck passes
+docker ps                  # also shows the health status column
+
+# 4. Find the server's Tailscale IP
+tailscale ip -4
+```
+
+Then from any device on the tailnet open `http://<tailscale-ip>:8000`.
+
+### Autostart on boot
+
+No separate systemd unit is needed. The compose service sets
+`restart: unless-stopped`, so Docker brings the container back automatically
+after a crash or a host reboot, as long as the Docker daemon itself starts on
+boot. Enable that once:
+
+```bash
+sudo systemctl enable docker
+```
+
+With Docker enabled on boot plus `restart: unless-stopped`, the dashboard comes
+back on its own after a reboot or crash.
+
+### Operations
+
+```bash
+docker compose logs -f                 # follow logs
+git pull && docker compose up -d --build   # update to a new version
+docker compose restart                 # restart the container
+docker compose down                    # stop and remove the container
+```
+
+State lives in `./data/state.json` on the host (via the bind mount), so it
+survives rebuilds and `down`/`up` cycles. Back up that file to back up the
+dashboard.
+
+**Health status:** the image defines a `HEALTHCHECK` that probes `GET /` on port
+8000 from inside the container (using Python's stdlib, no extra packages). Read
+it with `docker ps` or `docker compose ps` (the STATUS column shows `healthy` /
+`unhealthy`), or `docker inspect --format '{{.State.Health.Status}}' bookmark-manager`.
 
 ## Security / Exposure
 
@@ -192,9 +278,8 @@ Read this before exposing the app anywhere.
 - **Bookmark URLs are trusted input.** URLs are accepted and rendered verbatim
   with no sanitization, by design. Only add links you trust, since this is a
   single-user tool on a private network.
-- **No shell execution surface.** The previously-planned arbitrary command
-  runner was removed at the user's request. There is no endpoint that executes
-  commands; `/api/server-info` only reads host metrics.
+- **No shell execution surface.** There is no endpoint that executes commands;
+  `/api/server-info` only reads host metrics.
 - **Docker host access is broad READ visibility.** Running via `docker compose`
   mounts the host `/proc`, `/sys`, and `/` read-only and shares the host PID and
   network namespaces. This gives the container broad read visibility into the
@@ -213,31 +298,35 @@ bookmark-manager/
 ├── templates/
 │   └── index.html       # dashboard shell (tabs), rendered once
 ├── static/
-│   ├── app.js           # dashboard client logic
-│   ├── style.css        # dark minimalist styling
-│   ├── fonts/           # self-hosted monospace font
+│   ├── app.js           # dashboard client logic (tabs, board, server poll, heartbeat)
+│   ├── style.css        # dark, monospace, neon-green styling
+│   ├── fonts/           # self-hosted JetBrains Mono (woff2) + license
 │   └── favicon.ico
 ├── data/
 │   └── state.json       # created at runtime; the single consolidated state file
 ├── requirements.txt
-├── Dockerfile           # container image (CMD runs uvicorn on 0.0.0.0:8000)
+├── Dockerfile           # container image; runs uvicorn on 0.0.0.0:8000 + HEALTHCHECK probing GET /
 ├── docker-compose.yml   # real run method: host mounts + pid/network host
 └── docker-compose.override.local.yml  # opt-in WSL/local override: bridge + localhost:8000
 ```
 
 ## Endpoints
 
-| Method | Path                     | Description                                        |
-|--------|--------------------------|----------------------------------------------------|
-| GET    | `/`                      | Dashboard HTML shell (no user data embedded)       |
-| GET    | `/api/bookmarks`         | List all bookmarks                                 |
-| POST   | `/api/bookmarks`         | Create a bookmark (any url accepted verbatim)      |
-| PUT    | `/api/bookmarks/{id}`    | Update a bookmark by id                            |
-| DELETE | `/api/bookmarks/{id}`    | Delete a bookmark by id                            |
-| GET    | `/api/board`             | Get the board (columns + cards)                    |
-| PUT    | `/api/board`             | Replace the board (columns + cards)                |
-| GET    | `/api/server-info`       | Read-only host metrics via psutil (no shell)       |
-| GET    | `/api/settings`          | Get UI settings (accent, refresh, boot animation)  |
-| PUT    | `/api/settings`          | Save UI settings (known keys merged)               |
-| GET    | `/api/export`            | Download all state as `dashboard-state.json`       |
-| POST   | `/api/import`            | Import all state (multipart upload or raw JSON)    |
+| Method | Path                  | Description                                            |
+|--------|-----------------------|--------------------------------------------------------|
+| GET    | `/`                   | Dashboard HTML shell (no user data embedded)           |
+| GET    | `/api/bookmarks`      | List all bookmarks                                     |
+| POST   | `/api/bookmarks`      | Create a bookmark (any url accepted verbatim)          |
+| PUT    | `/api/bookmarks/{id}` | Update a bookmark by id                                |
+| DELETE | `/api/bookmarks/{id}` | Delete a bookmark by id                                |
+| GET    | `/api/board`          | Get the board (columns + cards)                        |
+| PUT    | `/api/board`          | Replace the board (columns + cards)                    |
+| GET    | `/api/server-info`    | Read-only host metrics via psutil (no shell)           |
+| GET    | `/api/settings`       | Get UI settings (accent, refresh, boot animation)      |
+| PUT    | `/api/settings`       | Save UI settings (known keys merged)                   |
+| GET    | `/api/export`         | Download all state as `dashboard-state.json`           |
+| POST   | `/api/import`         | Import all state (multipart upload or raw JSON)        |
+
+Legacy form endpoints still exist for backward compatibility and are not used by
+the dashboard UI: `GET /bookmarks` (returns the bookmark list) and
+`POST /bookmarks` (form-encoded create that redirects to `/`).

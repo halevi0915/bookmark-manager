@@ -19,4 +19,12 @@ COPY . .
 # APP_HOST=127.0.0.1 default; that is separate from this container entrypoint.)
 EXPOSE 8000
 
+# Container healthcheck: confirm the app is actually SERVING, not merely that
+# the process is up. Probes GET / (the HTML shell: 200, no auth, no state) on
+# the app port using Python's stdlib urllib - no curl/wget, so the image stays
+# slim (python:3.12-slim ships neither). 127.0.0.1:8000 works under both bridge
+# and host networking because uvicorn binds 0.0.0.0, which includes loopback.
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --retries=3 \
+  CMD ["python", "-c", "import urllib.request,sys; sys.exit(0 if urllib.request.urlopen('http://127.0.0.1:8000/', timeout=3).status==200 else 1)"]
+
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
