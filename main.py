@@ -85,20 +85,9 @@ def _new_id() -> str:
 
 @app.get("/")
 def home(request: Request):
-    state = load_state()
-    categories: dict[str, list[dict]] = {}
-    for b in state["bookmarks"]:
-        category = b.get("category") or "uncategorized"
-        categories.setdefault(category, []).append(b)
-    return templates.TemplateResponse(
-        request,
-        "index.html",
-        {
-            "categories": categories,
-            "category_names": sorted(categories.keys()),
-            "is_safe_url": is_safe_url,
-        },
-    )
+    # The dashboard shell holds no user data; all content is injected
+    # client-side via the JSON API. Autoescape stays on by default.
+    return templates.TemplateResponse(request, "index.html", {})
 
 
 # ---------------------------------------------------------------------------

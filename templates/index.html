@@ -3,61 +3,96 @@
 <head>
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
-<title>Bookmark Manager</title>
+<title>dashboard</title>
 <link rel="stylesheet" href="/static/style.css">
 <link rel="shortcut icon" href="/static/favicon.ico" type="image/x-icon">
 <link rel="icon" href="/static/favicon.ico" type="image/x-icon">
 </head>
 <body>
-<div class="container">
-  <h1>Bookmarks</h1>
 
-  <form action="/bookmarks" method="post" class="add-form">
-    <input type="url" name="url" placeholder="https://example.com" required>
-    <input type="text" name="name" placeholder="Name" required>
-    <input type="text" name="category" placeholder="Category" list="category-list" autocomplete="off" required>
-    <datalist id="category-list">
-      {% for name in category_names %}
-      <option value="{{ name }}"></option>
-      {% endfor %}
-    </datalist>
-    <button type="submit">Add</button>
-  </form>
-
-  {% if not categories %}
-    <p class="empty">No bookmarks yet.</p>
-  {% endif %}
-
-  {% for category, items in categories.items() %}
-  <details class="folder" open>
-    <summary class="folder-title">{{ category }}</summary>
-    <div class="card-grid">
-      {% for item in items %}
-      <a class="card" {% if is_safe_url(item.url) %}href="{{ item.url }}"{% endif %} target="_blank" rel="noopener noreferrer">
-        <div class="card-body">
-          <span class="bookmark-name">{{ item.name }}</span>
-          <span class="bookmark-url">{{ item.url }}</span>
-        </div>
-        <div class="card-actions">
-          <button class="delete-btn" data-id="{{ item.id }}" title="Delete">✕</button>
-        </div>
-      </a>
-      {% endfor %}
-    </div>
-  </details>
-  {% endfor %}
+<!-- Boot animation overlay (skippable). Revealed/dismissed by app.js. -->
+<div id="boot-overlay" role="status" aria-label="booting">
+  <pre id="boot-text"></pre>
+  <button id="boot-skip" type="button">skip &gt;</button>
 </div>
 
-<script>
-document.querySelectorAll(".delete-btn").forEach(btn => {
-  btn.addEventListener("click", async (e) => {
-    e.preventDefault();
-    e.stopPropagation();
-    const id = btn.dataset.id;
-    await fetch(`/bookmarks/${id}`, { method: "DELETE" });
-    window.location.reload();
-  });
-});
-</script>
+<header class="topbar">
+  <nav class="tabs" role="tablist" aria-label="dashboard sections">
+    <button class="tab" role="tab" data-tab="welcome" aria-selected="true">Welcome</button>
+    <button class="tab" role="tab" data-tab="bookmarks" aria-selected="false">Bookmarks</button>
+    <button class="tab" role="tab" data-tab="board" aria-selected="false">Board</button>
+    <button class="tab" role="tab" data-tab="server" aria-selected="false">Server</button>
+    <button class="tab" role="tab" data-tab="data" aria-selected="false">Data</button>
+  </nav>
+</header>
+
+<main id="main">
+
+  <!-- ============ WELCOME ============ -->
+  <section class="panel" data-panel="welcome">
+    <div class="welcome-top">
+      <pre class="ascii-banner" aria-hidden="true"></pre>
+      <div class="clockblock">
+        <div id="clock" class="clock">--:--:--</div>
+        <div id="date" class="date">----</div>
+      </div>
+    </div>
+
+    <div class="scratch-area">
+      <div class="scratch-head">
+        <label for="scratchpad">scratchpad</label>
+        <span id="scratch-status" class="status"></span>
+      </div>
+      <textarea id="scratchpad" placeholder="notes autosave as you type..." spellcheck="false"></textarea>
+    </div>
+  </section>
+
+  <!-- ============ BOOKMARKS ============ -->
+  <section class="panel" data-panel="bookmarks" hidden>
+    <form id="bookmark-form" class="add-form" autocomplete="off">
+      <input id="bm-url" type="text" placeholder="url (any scheme)" required>
+      <input id="bm-name" type="text" placeholder="name" required>
+      <input id="bm-category" type="text" placeholder="category" list="bm-categories">
+      <datalist id="bm-categories"></datalist>
+      <button type="submit">add</button>
+    </form>
+    <div id="bookmark-grid" class="bm-grid"></div>
+  </section>
+
+  <!-- ============ BOARD ============ -->
+  <section class="panel" data-panel="board" hidden>
+    <div class="board-controls">
+      <span class="board-label">columns</span>
+      <button id="board-add-col" type="button" title="add column">+</button>
+      <button id="board-del-col" type="button" title="remove last column">&minus;</button>
+      <span id="board-status" class="status"></span>
+    </div>
+    <div id="board" class="board"></div>
+  </section>
+
+  <!-- ============ SERVER ============ -->
+  <section class="panel" data-panel="server" hidden>
+    <p class="note">These are <strong>host</strong> machine stats (read-only).</p>
+    <div id="server-info" class="server-grid"></div>
+  </section>
+
+  <!-- ============ DATA ============ -->
+  <section class="panel" data-panel="data" hidden>
+    <div class="data-block">
+      <h2>export</h2>
+      <p class="note">Download the full dashboard state as JSON.</p>
+      <a id="export-link" class="btn" href="/api/export" download="dashboard-state.json">download state</a>
+    </div>
+    <div class="data-block">
+      <h2>import</h2>
+      <p class="note">Replace the current state with an uploaded JSON file.</p>
+      <input id="import-file" type="file" accept="application/json,.json">
+      <span id="import-status" class="status"></span>
+    </div>
+  </section>
+
+</main>
+
+<script src="/static/app.js"></script>
 </body>
 </html>

@@ -1,0 +1,11 @@
+JetBrains Mono is licensed under the SIL Open Font License, Version 1.1.
+
+Font files in this directory (jetbrains-mono-400.woff2, jetbrains-mono-700.woff2)
+are the JetBrains Mono typeface, Copyright 2020 The JetBrains Mono Project Authors
+(https://github.com/JetBrains/JetBrainsMono).
+
+The SIL Open Font License (OFL) 1.1 is available at:
+https://scripts.sil.org/OFL
+
+This font is self-hosted (served from /static/fonts/) so the dashboard loads no
+external/CDN font resources at runtime.
