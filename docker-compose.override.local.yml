@@ -10,9 +10,9 @@
 #
 # Why this file exists: the base docker-compose.yml uses `network_mode: host`,
 # which on Docker Desktop / WSL2 binds the app inside the Docker VM's network
-# namespace, so it is NOT reachable at localhost:8000 from the WSL/Windows side.
+# namespace, so it is NOT reachable at localhost:8080 from the WSL/Windows side.
 # This override switches the app to normal bridge networking + a published port
-# so http://localhost:8000 works for local UI testing.
+# so http://localhost:8080 works for local UI testing.
 #
 # Compose multi-file merge semantics relied on here:
 #   * Scalars (network_mode, pid) -> the LAST file's value WINS (replaces base).
@@ -26,16 +26,16 @@
 #     remove list items from the base, so the base host mounts (/proc,/sys,/)
 #     still merge in. They are harmless read-only mounts and, with HOST_PROC/
 #     HOST_ROOT emptied above, they are never read. ports has none in the base,
-#     so ["8000:8000"] here is the only published port.
+#     so ["8080:8080"] here is the only published port.
 services:
   app:
     # Bridge networking replaces the base `network_mode: host` (scalar: last
     # file wins). With bridge mode the ports mapping below is honoured.
     network_mode: "bridge"
     # Publish the container port so the app is reachable from WSL/Windows at
-    # http://localhost:8000. (Ignored under host networking; used under bridge.)
+    # http://localhost:8080. (Ignored under host networking; used under bridge.)
     ports:
-      - "8000:8000"
+      - "8080:8080"
     # Drop the host PID namespace: empty string replaces the base `pid: "host"`
     # (scalar: last file wins), so the container uses its own PID namespace.
     pid: ""

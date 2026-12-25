@@ -18,7 +18,7 @@ app = FastAPI(title="Bookmark Manager")
 DATA_FILE = Path(os.environ.get("DATA_FILE", "data/state.json"))
 
 HOST = os.environ.get("APP_HOST", "127.0.0.1")
-PORT = int(os.environ.get("APP_PORT", "8000"))
+PORT = int(os.environ.get("APP_PORT", "8080"))
 
 # When this container bind-mounts the host procfs (e.g. host /proc at
 # /host/proc) and HOST_PROC points psutil at it, psutil reads the host's
