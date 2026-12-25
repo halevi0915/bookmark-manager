@@ -30,6 +30,18 @@
   --radius-lg: 10px;
   --sans: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
   --mono: "DashMono", ui-monospace, SFMono-Regular, Menlo, monospace;
+  /* Reusable neon-green glow, derived from the .srv-offline-word look so the
+     accent-text treatment reads as one design language. Built from var(--accent)
+     via color-mix so the Settings accent picker keeps driving the glow colour.
+     Three tiers: -soft for smaller headings, the base for most standout text,
+     -strong for the hero clock and the active tab. Glow is a text-shadow halo
+     only; it never dims the glyphs or affects layout. */
+  --neon-glow-soft: 0 0 5px color-mix(in srgb, var(--accent) 35%, transparent),
+                    0 0 11px color-mix(in srgb, var(--accent) 18%, transparent);
+  --neon-glow: 0 0 6px color-mix(in srgb, var(--accent) 50%, transparent),
+               0 0 15px color-mix(in srgb, var(--accent) 26%, transparent);
+  --neon-glow-strong: 0 0 8px color-mix(in srgb, var(--accent) 60%, transparent),
+                      0 0 22px color-mix(in srgb, var(--accent) 34%, transparent);
 }
 
 * { box-sizing: border-box; }
@@ -88,6 +100,7 @@ a { color: var(--accent); }
   font-size: 1.8rem;
   color: var(--accent);
   letter-spacing: 0.08em;
+  text-shadow: var(--neon-glow);
 }
 @keyframes boot-spin {
   to { transform: rotate(360deg); }
@@ -119,6 +132,7 @@ a { color: var(--accent); }
   font-size: 1rem;
   letter-spacing: 0.08em;
   color: var(--accent);
+  text-shadow: var(--neon-glow);
   opacity: 0;
   transform: translateY(-6px);
   transition: opacity 0.4s ease, transform 0.4s ease;
@@ -154,10 +168,12 @@ a { color: var(--accent); }
   cursor: pointer;
   transition: color 0.15s ease, border-color 0.15s ease;
 }
-.tab:hover { color: var(--text); }
+.tab:hover { color: var(--text); text-shadow: var(--neon-glow-soft); }
 .tab[aria-selected="true"] {
   color: var(--accent);
   border-bottom-color: var(--accent);
+  /* Active tab is the loudest tab: strong steady glow. */
+  text-shadow: var(--neon-glow-strong);
 }
 
 /* ---------- layout ---------- */
@@ -188,6 +204,8 @@ a { color: var(--accent); }
   color: var(--text);
   letter-spacing: 0.02em;
   line-height: 1;
+  /* Hero text of the homepage: the strongest steady neon glow. */
+  text-shadow: var(--neon-glow-strong);
 }
 .date {
   color: var(--muted);
@@ -200,6 +218,8 @@ a { color: var(--accent); }
   margin-top: 0.35rem;
   text-transform: lowercase;
   letter-spacing: 0.04em;
+  /* Already accent-coloured; a subtle glow ties it to the clock above. */
+  text-shadow: var(--neon-glow-soft);
 }
 
 /* preview cards grid */
@@ -365,6 +385,7 @@ button.btn:hover,
   text-transform: uppercase;
   letter-spacing: 0.06em;
   color: var(--muted);
+  text-shadow: var(--neon-glow-soft);
   border-bottom: 1px solid var(--border);
   padding-bottom: 0.5rem;
   margin-bottom: 1rem;
@@ -531,11 +552,14 @@ button.btn:hover,
   word-break: break-word;
   flex: 1 1 auto;
   min-width: 0;
+  text-shadow: var(--neon-glow-soft);
 }
 .col-name:hover { color: var(--accent); }
 .col-name-input {
   width: 100%;
   font-weight: 700;
+  /* Rename field must stay crisp and legible while typing: no glow. */
+  text-shadow: none;
 }
 .col-count {
   color: var(--muted);
@@ -779,6 +803,7 @@ button.btn:hover,
   font-weight: 700;
   color: var(--accent);
   word-break: break-all;
+  text-shadow: var(--neon-glow);
 }
 .srv-ident-plat { color: var(--muted); font-size: 0.72rem; word-break: break-word; }
 
@@ -878,6 +903,7 @@ button.btn:hover,
   margin: 0 0 0.55rem;
   padding-bottom: 0.3rem;
   border-bottom: 1px solid var(--border);
+  text-shadow: var(--neon-glow-soft);
 }
 
 /* shared progress bar (hero dials, metric rows, cores) */
@@ -1119,6 +1145,7 @@ button.btn:hover,
   color: var(--accent);
   font-size: 0.78rem;
   margin-bottom: 0.2rem;
+  text-shadow: var(--neon-glow-soft);
 }
 .iface-addr {
   display: flex;
@@ -1139,7 +1166,7 @@ button.btn:hover,
   padding: 1.25rem;
   margin-bottom: 1.25rem;
 }
-.data-block h2 { font-size: 1.05rem; color: var(--text); margin: 0 0 0.35rem; }
+.data-block h2 { font-size: 1.05rem; color: var(--text); margin: 0 0 0.35rem; text-shadow: var(--neon-glow-soft); }
 .data-block input[type="file"] { display: block; margin-top: 0.6rem; }
 
 .setting-row {
