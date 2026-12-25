@@ -116,7 +116,7 @@ All configuration is through environment variables, read in `main.py`:
 | Variable    | Default           | Meaning                                                                                           |
 |-------------|-------------------|---------------------------------------------------------------------------------------------------|
 | `APP_HOST`  | `127.0.0.1`       | Interface the app binds when run directly (`python main.py`). Non-wildcard by default.            |
-| `APP_PORT`  | `8000`            | Port to listen on.                                                                                |
+| `APP_PORT`  | `8080`            | Port to listen on.                                                                                |
 | `DATA_FILE` | `data/state.json` | Path to the consolidated state file.                                                              |
 | `HOST_PROC` | unset             | Path to the host's procfs mounted in the container (e.g. `/host/proc`). Points `psutil` at the host so CPU / memory / load / process metrics reflect the host. Ignored (psutil defaults) when unset or not a directory. |
 | `HOST_ROOT` | unset             | Path to the host root mounted in the container (e.g. `/host/root`). Disk usage is measured against it and reported mountpoints are mapped back to real host paths. Ignored (container/host's own filesystem) when unset. |
@@ -147,7 +147,7 @@ python main.py
 uvicorn main:app
 ```
 
-Then open http://127.0.0.1:8000
+Then open http://127.0.0.1:8080
 
 The bind defaults to `127.0.0.1` (`APP_HOST`), so out of the box the app is only
 reachable from the machine it runs on. To reach the dashboard from another
@@ -155,10 +155,10 @@ device over Tailscale, bind the server's Tailscale IP (find it with
 `tailscale ip -4`):
 
 ```bash
-APP_HOST=100.x.y.z APP_PORT=8000 python main.py
+APP_HOST=100.x.y.z APP_PORT=8080 python main.py
 ```
 
-Then from a device on the same tailnet open `http://100.x.y.z:8000`. Bind the
+Then from a device on the same tailnet open `http://100.x.y.z:8080`. Bind the
 Tailscale interface, not a public one. See Security / Exposure below.
 
 Run directly on the host and `/api/server-info` already reports the real host's
@@ -181,7 +181,7 @@ This uses `docker-compose.yml` as-is: it mounts the host `/proc`, `/sys`, and
 the host PID namespace (`pid: host`), and shares the host network namespace
 (`network_mode: host`). As a result `/api/server-info` reports REAL host
 metrics, and the app binds the host's interfaces directly (including Tailscale),
-reachable at the server's Tailscale IP on port 8000. There is no `ports:`
+reachable at the server's Tailscale IP on port 8080. There is no `ports:`
 mapping because host networking ignores it. State persists to
 `./data/state.json` on the host via the `./data` bind mount, so it survives
 rebuilds.
@@ -192,12 +192,12 @@ rebuilds.
 docker compose -f docker-compose.yml -f docker-compose.override.local.yml up --build
 ```
 
-Reachable at `http://localhost:8000`. In this mode the Server tab shows the
+Reachable at `http://localhost:8080`. In this mode the Server tab shows the
 CONTAINER's own stats, not host metrics. The reason: Docker Desktop on WSL2 runs
 the base file's `network_mode: host` inside the Docker VM's network namespace,
-so the app is not reachable at `localhost:8000` and the host `/proc`, `/sys`,
+so the app is not reachable at `localhost:8080` and the host `/proc`, `/sys`,
 `/` would be the VM's, not your machine's. The override switches to bridge
-networking with an `8000:8000` port mapping and empties `HOST_PROC` / `HOST_ROOT`
+networking with an `8080:8080` port mapping and empties `HOST_PROC` / `HOST_ROOT`
 so the app falls back to its own psutil view. The override is a separate file
 (not `docker-compose.override.yml`) on purpose, so Docker does not auto-merge it
 into the server deployment; you must pass it explicitly with `-f`.
@@ -228,7 +228,7 @@ docker ps                  # also shows the health status column
 tailscale ip -4
 ```
 
-Then from any device on the tailnet open `http://<tailscale-ip>:8000`.
+Then from any device on the tailnet open `http://<tailscale-ip>:8080`.
 
 ### Autostart on boot
 
@@ -258,7 +258,7 @@ survives rebuilds and `down`/`up` cycles. Back up that file to back up the
 dashboard.
 
 **Health status:** the image defines a `HEALTHCHECK` that probes `GET /` on port
-8000 from inside the container (using Python's stdlib, no extra packages). Read
+8080 from inside the container (using Python's stdlib, no extra packages). Read
 it with `docker ps` or `docker compose ps` (the STATUS column shows `healthy` /
 `unhealthy`), or `docker inspect --format '{{.State.Health.Status}}' bookmark-manager`.
 
@@ -305,9 +305,9 @@ bookmark-manager/
 ├── data/
 │   └── state.json       # created at runtime; the single consolidated state file
 ├── requirements.txt
-├── Dockerfile           # container image; runs uvicorn on 0.0.0.0:8000 + HEALTHCHECK probing GET /
+├── Dockerfile           # container image; runs uvicorn on 0.0.0.0:8080 + HEALTHCHECK probing GET /
 ├── docker-compose.yml   # real run method: host mounts + pid/network host
-└── docker-compose.override.local.yml  # opt-in WSL/local override: bridge + localhost:8000
+└── docker-compose.override.local.yml  # opt-in WSL/local override: bridge + localhost:8080
 ```
 
 ## Endpoints
