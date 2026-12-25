@@ -718,13 +718,21 @@ button.btn:hover,
 /* ---------- server dashboard (dense, read-only host metrics) ---------- */
 .server-dash { width: 100%; }
 
-/* top bar: refresh ring + countdown + host identity */
+/* The Server tab follows an "overview + detail" structure: a quiet top bar,
+   a band of four large glance dials, then calm supporting sections. The accent
+   is reserved for key values, bars and sparklines so the surface stays calm;
+   borders and surfaces are kept subtle so sections do not fight for attention.
+   Numbers that change every refresh use the mono (tabular) face so digits do
+   not jitter. The whole dashboard is sized to fit a ~1080p desktop without
+   vertical scroll and reflows to fewer columns as the width shrinks. */
+
+/* ---- top bar: refresh ring + countdown + host identity ---- */
 .srv-topbar {
   display: flex;
   align-items: center;
   gap: 0.9rem;
-  margin-bottom: 0.9rem;
-  padding-bottom: 0.7rem;
+  margin-bottom: 1rem;
+  padding-bottom: 0.75rem;
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
 }
@@ -739,6 +747,7 @@ button.btn:hover,
   stroke: var(--accent);
   transform: rotate(-90deg);
   transform-origin: 50% 50%;
+  transition: stroke-dashoffset 0.08s linear;
 }
 .srv-countdown {
   display: flex;
@@ -747,15 +756,16 @@ button.btn:hover,
 }
 .srv-countdown-val {
   font-family: var(--mono);
-  font-size: 1.05rem;
+  font-size: 1rem;
   font-weight: 700;
   color: var(--text);
+  font-variant-numeric: tabular-nums;
 }
 .srv-countdown-label {
   color: var(--muted);
-  font-size: 0.68rem;
+  font-size: 0.64rem;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
 }
 .srv-ident {
   display: flex;
@@ -770,18 +780,67 @@ button.btn:hover,
   color: var(--accent);
   word-break: break-all;
 }
-.srv-ident-plat { color: var(--muted); font-size: 0.74rem; word-break: break-word; }
+.srv-ident-plat { color: var(--muted); font-size: 0.72rem; word-break: break-word; }
 
-/* Responsive dashboard grid.
-   Named areas pack the five sections into a dense 2D layout that fits a
-   ~1080p-height desktop with no vertical scroll. On a wide screen CPU spans
-   the full top row (it is the tallest block, holding the per-core grid) and
-   Memory / Disks / Network / System share the row below in four columns. The
-   media-query step-downs collapse to two columns, then a single stacked column
-   on narrow/mobile widths (where scrolling is acceptable). */
+/* ---- hero band: four large, most-glanced dials ---- */
+.srv-hero {
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 0.8rem;
+  margin-bottom: 1rem;
+}
+@media (max-width: 760px) {
+  .srv-hero { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+}
+@media (max-width: 420px) {
+  .srv-hero { grid-template-columns: minmax(0, 1fr); }
+}
+.hero-dial {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 0.85rem 1rem;
+  min-width: 0;
+  display: flex;
+  flex-direction: column;
+  gap: 0.25rem;
+}
+.hero-label {
+  color: var(--muted);
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.1em;
+}
+.hero-val-row {
+  display: flex;
+  align-items: baseline;
+  gap: 0.15rem;
+}
+.hero-val {
+  font-family: var(--mono);
+  font-size: 1.9rem;
+  font-weight: 700;
+  line-height: 1.05;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+  word-break: break-word;
+}
+.hero-unit {
+  font-family: var(--mono);
+  font-size: 0.95rem;
+  font-weight: 700;
+  color: var(--muted);
+}
+.hero-bar { height: 4px; margin-top: 0.15rem; }
+.hero-dial .srv-spark { height: 22px; margin-top: 0.1rem; }
+
+/* ---- responsive detail grid (named areas) ----
+   CPU spans the full top row (it holds the per-core matrix); Memory, Disks,
+   Network and System share the row beneath in four equal columns. Step down to
+   two columns, then a single stacked column where scrolling is acceptable. */
 .srv-layout {
   display: grid;
-  gap: 0.8rem;
+  gap: 0.9rem 1.1rem;
   grid-template-columns: repeat(4, minmax(0, 1fr));
   grid-template-areas:
     "cpu  cpu  cpu  cpu"
@@ -809,62 +868,73 @@ button.btn:hover,
   }
 }
 
-/* section headings */
+/* section headings: a quiet label rule, not a boxed card */
 .srv-section { margin-bottom: 0; min-width: 0; }
 .srv-section-title {
   color: var(--muted);
-  font-size: 0.68rem;
+  font-size: 0.66rem;
   text-transform: uppercase;
-  letter-spacing: 0.08em;
-  margin: 0 0 0.5rem;
-  padding-bottom: 0.25rem;
+  letter-spacing: 0.1em;
+  margin: 0 0 0.55rem;
+  padding-bottom: 0.3rem;
   border-bottom: 1px solid var(--border);
 }
 
-/* grid of stat tiles (compact; tiles can get small without crushing) */
-.srv-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
-  gap: 0.6rem;
-}
-
-.stat {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 0.6rem 0.7rem;
-  transition: border-color 0.15s ease;
-  min-width: 0;
-}
-.stat:hover { border-color: var(--accent); }
-.stat-label {
-  color: var(--muted);
-  font-size: 0.66rem;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
-.stat-value {
-  font-size: 1.05rem;
-  font-weight: 700;
-  margin-top: 0.2rem;
-  word-break: break-word;
-}
-.stat-sub { color: var(--muted); font-size: 0.68rem; margin-top: 0.15rem; word-break: break-word; }
+/* shared progress bar (hero dials, metric rows, cores) */
 .bar {
-  height: 5px;
+  height: 4px;
   background: var(--border);
   border-radius: 999px;
-  margin-top: 0.4rem;
   overflow: hidden;
 }
-.bar > span { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
+.bar > span {
+  display: block;
+  height: 100%;
+  background: var(--accent);
+  border-radius: 999px;
+  transition: width 0.25s ease;
+}
+
+/* ---- metric rows: calm, baseline-aligned "label .... value" lines ----
+   Detail sections are quiet lists rather than grids of bordered tiles, so the
+   eye runs down an aligned column of values instead of scanning many boxes. */
+.mrows { display: flex; flex-direction: column; gap: 0.55rem; }
+.mrow { min-width: 0; }
+.mrow-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.6rem;
+}
+.mrow-label {
+  color: var(--muted);
+  font-size: 0.74rem;
+  min-width: 0;
+  word-break: break-word;
+}
+.mrow-val {
+  font-family: var(--mono);
+  font-size: 0.86rem;
+  font-weight: 700;
+  color: var(--text);
+  text-align: right;
+  white-space: nowrap;
+  font-variant-numeric: tabular-nums;
+}
+.mrow-bar { margin-top: 0.35rem; }
+.mrow-meta {
+  color: var(--muted);
+  font-size: 0.68rem;
+  font-family: var(--mono);
+  margin-top: 0.25rem;
+  word-break: break-word;
+}
 
 /* ---- inline-SVG sparklines ---- */
 .srv-spark {
   display: block;
   width: 100%;
   height: 24px;
-  margin-top: 0.4rem;
 }
 .srv-spark-line {
   stroke: var(--accent);
@@ -876,208 +946,135 @@ button.btn:hover,
   font-size: 0.72rem;
   font-weight: 700;
   color: var(--text);
+  font-variant-numeric: tabular-nums;
 }
 
-/* ---- CPU block header: usage gauge + sparkline, freq/counts, load ---- */
-.cpu-header {
-  display: grid;
-  grid-template-columns: minmax(180px, 1.4fr) minmax(0, 1fr) minmax(0, 1fr);
-  gap: 0.6rem;
-  align-items: stretch;
-}
-@media (max-width: 760px) {
-  .cpu-header { grid-template-columns: minmax(0, 1fr); }
-}
-.cpu-usage, .cpu-meta, .cpu-load {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 0.6rem 0.7rem;
-  min-width: 0;
-}
-.cpu-usage-head {
-  display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.4rem;
-}
-.cpu-usage-label {
-  color: var(--muted);
-  font-size: 0.66rem;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
-}
-.cpu-usage-val {
-  font-family: var(--mono);
-  font-size: 1.15rem;
-  font-weight: 700;
-  color: var(--text);
-}
-.cpu-usage .bar { margin-top: 0.4rem; height: 6px; }
+/* ---- CPU detail: one meta line, then the balanced per-core matrix ---- */
 .cpu-meta {
   display: flex;
-  flex-direction: column;
-  justify-content: center;
-  gap: 0.35rem;
+  flex-wrap: wrap;
+  gap: 0.4rem 1.6rem;
+  padding-bottom: 0.1rem;
 }
-.cpu-meta-row {
+.cpu-meta-item {
   display: flex;
-  align-items: baseline;
-  justify-content: space-between;
-  gap: 0.5rem;
+  flex-direction: column;
+  gap: 0.1rem;
+  min-width: 0;
 }
 .cpu-meta-label {
   color: var(--muted);
-  font-size: 0.66rem;
-  text-transform: uppercase;
-  letter-spacing: 0.05em;
-}
-.cpu-meta-val {
-  font-family: var(--mono);
-  font-size: 0.82rem;
-  font-weight: 700;
-  color: var(--text);
-  text-align: right;
-}
-/* load average: three terse labelled numbers, visually distinct from usage */
-.cpu-load {
-  display: flex;
-  align-items: center;
-  justify-content: space-around;
-  gap: 0.4rem;
-  text-align: center;
-}
-.cpu-load-cell {
-  display: flex;
-  flex-direction: column;
-  align-items: center;
-  min-width: 0;
-}
-.cpu-load-val {
-  font-family: var(--mono);
-  font-size: 1.05rem;
-  font-weight: 700;
-  color: var(--text);
-}
-.cpu-load-label {
-  color: var(--muted);
   font-size: 0.62rem;
   text-transform: uppercase;
-  letter-spacing: 0.05em;
+  letter-spacing: 0.07em;
 }
+.cpu-meta-vals {
+  font-family: var(--mono);
+  font-size: 0.92rem;
+  font-weight: 700;
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.cpu-meta-sep { color: var(--muted); margin: 0 0.25rem; font-weight: 400; }
 
-/* per-core mini bars.
-   Fixed column counts (not auto-fill) keep rows full and even instead of
-   packing one long ~16-wide row followed by a ragged remainder. 10 columns on
-   wide screens divides common core counts cleanly (20 -> 10x2, 40 -> 10x4,
-   8 -> one row). The breakpoints below step the count down so tiles never get
-   crushed on narrower viewports. */
+/* per-core matrix: one slim labelled bar per logical core.
+   Fixed column counts (not auto-fill) keep rows full and even instead of one
+   long ragged row. 10 columns on wide screens divides common core counts
+   cleanly (20 -> 10x2, 40 -> 10x4, 8 -> one row). Breakpoints step the count
+   down so a core never gets crushed on narrower viewports. */
 .srv-cores {
   display: grid;
-  grid-template-columns: repeat(10, 1fr);
-  gap: 0.4rem;
-  margin-top: 0.6rem;
+  grid-template-columns: repeat(10, minmax(0, 1fr));
+  gap: 0.45rem;
+  margin-top: 0.7rem;
 }
 @media (max-width: 1100px) {
-  .srv-cores { grid-template-columns: repeat(8, 1fr); }
+  .srv-cores { grid-template-columns: repeat(8, minmax(0, 1fr)); }
 }
 @media (max-width: 880px) {
-  .srv-cores { grid-template-columns: repeat(6, 1fr); }
+  .srv-cores { grid-template-columns: repeat(6, minmax(0, 1fr)); }
 }
 @media (max-width: 640px) {
-  .srv-cores { grid-template-columns: repeat(4, 1fr); }
+  .srv-cores { grid-template-columns: repeat(4, minmax(0, 1fr)); }
 }
 @media (max-width: 460px) {
-  .srv-cores { grid-template-columns: repeat(3, 1fr); }
+  .srv-cores { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 }
 @media (max-width: 340px) {
-  .srv-cores { grid-template-columns: repeat(2, 1fr); }
+  .srv-cores { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 }
-.core {
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 0.3rem 0.4rem;
-}
+.core { min-width: 0; }
 .core-head {
   display: flex;
   justify-content: space-between;
   align-items: baseline;
-  gap: 0.3rem;
+  gap: 0.25rem;
+  margin-bottom: 0.25rem;
 }
-.core-id { color: var(--muted); font-size: 0.66rem; font-family: var(--mono); }
-.core-pct { font-size: 0.78rem; font-weight: 700; font-family: var(--mono); }
-.core .bar { margin-top: 0.35rem; height: 5px; }
-
-/* disk tiles carry a little extra meta */
-.stat-meta {
+.core-id {
   color: var(--muted);
-  font-size: 0.7rem;
+  font-size: 0.64rem;
   font-family: var(--mono);
-  margin-top: 0.3rem;
-  word-break: break-all;
 }
+.core-pct {
+  font-size: 0.74rem;
+  font-weight: 700;
+  font-family: var(--mono);
+  color: var(--text);
+  font-variant-numeric: tabular-nums;
+}
+.core-bar { height: 4px; }
 
-/* network throughput sparklines (up / down), span the full grid width */
+/* ---- network throughput sparklines (up / down) ---- */
 .net-sparks {
-  grid-column: 1 / -1;
   display: grid;
   grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 0.6rem;
+  gap: 0.7rem;
+  margin-top: 0.6rem;
 }
 @media (max-width: 460px) {
   .net-sparks { grid-template-columns: minmax(0, 1fr); }
 }
-.net-spark {
-  background: var(--surface);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  padding: 0.5rem 0.6rem;
-  min-width: 0;
-}
+.net-spark { min-width: 0; }
 .net-spark-head {
   display: flex;
   align-items: baseline;
   justify-content: space-between;
   gap: 0.4rem;
+  margin-bottom: 0.2rem;
 }
 .net-spark-label {
   color: var(--muted);
-  font-size: 0.66rem;
+  font-size: 0.64rem;
   text-transform: uppercase;
-  letter-spacing: 0.06em;
+  letter-spacing: 0.08em;
 }
 
-/* interface address list */
+/* ---- interface address list ---- */
 .srv-ifaces {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 180px), 1fr));
   gap: 0.5rem;
-  margin-top: 0.6rem;
+  margin-top: 0.7rem;
 }
-.iface {
-  background: var(--surface-2);
-  border: 1px solid var(--border);
-  border-radius: var(--radius);
-  padding: 0.4rem 0.55rem;
-}
+.iface { min-width: 0; }
 .iface-name {
   font-family: var(--mono);
   font-weight: 700;
-  color: var(--text);
-  font-size: 0.82rem;
-  margin-bottom: 0.25rem;
+  color: var(--accent);
+  font-size: 0.78rem;
+  margin-bottom: 0.2rem;
 }
 .iface-addr {
   display: flex;
   justify-content: space-between;
   gap: 0.5rem;
   font-family: var(--mono);
-  font-size: 0.72rem;
+  font-size: 0.7rem;
   color: var(--muted);
 }
-.iface-addr .fam { color: var(--accent); flex: 0 0 auto; }
-.iface-addr .adr { word-break: break-all; text-align: right; }
+.iface-addr .fam { color: var(--muted); flex: 0 0 auto; text-transform: uppercase; }
+.iface-addr .adr { word-break: break-all; text-align: right; color: var(--text); }
 
 /* ---------- settings ---------- */
 .data-block {
