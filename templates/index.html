@@ -84,8 +84,8 @@
       </label>
     </div>
     <div class="data-block">
-      <h2>server</h2>
-      <p class="note">How often the Server tab refreshes its live metrics.</p>
+      <h2>refresh</h2>
+      <p class="note">How often live metrics refresh. Also drives the online/offline check.</p>
       <label class="setting-row" for="refresh-interval">
         <span class="setting-label">refresh interval</span>
         <span class="setting-field">
@@ -106,6 +106,7 @@
       <h2>export</h2>
       <p class="note">Download the full dashboard state as JSON.</p>
       <a id="export-link" class="btn" href="/api/export" download="dashboard-state.json">download state</a>
+      <span id="export-status" class="status"></span>
     </div>
     <div class="data-block">
       <h2>import</h2>
