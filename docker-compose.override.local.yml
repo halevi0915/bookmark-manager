@@ -1,0 +1,54 @@
+# Local / WSL (Docker Desktop) development override. OPT-IN only.
+#
+# This file is deliberately NOT named docker-compose.override.yml: Docker
+# auto-merges a file with that exact name into every `docker compose up`, which
+# would silently change the Ubuntu-server deployment too. To keep the server's
+# real-host-metrics behaviour intact, this override is applied only when you ask
+# for it explicitly:
+#
+#   docker compose -f docker-compose.yml -f docker-compose.override.local.yml up --build
+#
+# Why this file exists: the base docker-compose.yml uses `network_mode: host`,
+# which on Docker Desktop / WSL2 binds the app inside the Docker VM's network
+# namespace, so it is NOT reachable at localhost:8000 from the WSL/Windows side.
+# This override switches the app to normal bridge networking + a published port
+# so http://localhost:8000 works for local UI testing.
+#
+# Compose multi-file merge semantics relied on here:
+#   * Scalars (network_mode, pid) -> the LAST file's value WINS (replaces base).
+#     So network_mode: bridge replaces host, and pid: "" replaces host.
+#   * environment list -> merged BY VARIABLE NAME; the override's value wins.
+#     So HOST_PROC= and HOST_ROOT= (empty) override the base's host paths. The
+#     app treats empty/unset HOST_PROC/HOST_ROOT as "use psutil defaults", so
+#     the host-read code is effectively disabled and the Server tab shows the
+#     CONTAINER's own stats locally (acceptable for UI testing).
+#   * Sequences (volumes, ports) -> CONCATENATED, not replaced. Compose cannot
+#     remove list items from the base, so the base host mounts (/proc,/sys,/)
+#     still merge in. They are harmless read-only mounts and, with HOST_PROC/
+#     HOST_ROOT emptied above, they are never read. ports has none in the base,
+#     so ["8000:8000"] here is the only published port.
+services:
+  app:
+    # Bridge networking replaces the base `network_mode: host` (scalar: last
+    # file wins). With bridge mode the ports mapping below is honoured.
+    network_mode: "bridge"
+    # Publish the container port so the app is reachable from WSL/Windows at
+    # http://localhost:8000. (Ignored under host networking; used under bridge.)
+    ports:
+      - "8000:8000"
+    # Drop the host PID namespace: empty string replaces the base `pid: "host"`
+    # (scalar: last file wins), so the container uses its own PID namespace.
+    pid: ""
+    # Disable the host-read code locally. Empty HOST_PROC/HOST_ROOT make the app
+    # fall back to psutil defaults (see main.py: `if HOST_PROC:` and
+    # `os.environ.get("HOST_ROOT") or None`). These override the base values by
+    # variable name. DATA_FILE is kept so state still persists to ./data.
+    environment:
+      - HOST_PROC=
+      - HOST_ROOT=
+      - DATA_FILE=/app/data/state.json
+    # Keep only the state volume here. The base host mounts still merge in
+    # (Compose concatenates volume lists and cannot subtract), but they are
+    # unused because HOST_PROC/HOST_ROOT are emptied above.
+    volumes:
+      - ./data:/app/data
