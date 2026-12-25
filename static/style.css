@@ -821,12 +821,32 @@ button.btn:hover,
 }
 .bar > span { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
 
-/* per-core mini bars */
+/* per-core mini bars.
+   Fixed column counts (not auto-fill) keep rows full and even instead of
+   packing one long ~16-wide row followed by a ragged remainder. 10 columns on
+   wide screens divides common core counts cleanly (20 -> 10x2, 40 -> 10x4,
+   8 -> one row). The breakpoints below step the count down so tiles never get
+   crushed on narrower viewports. */
 .srv-cores {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
+  grid-template-columns: repeat(10, 1fr);
   gap: 0.6rem;
   margin-top: 0.75rem;
+}
+@media (max-width: 1100px) {
+  .srv-cores { grid-template-columns: repeat(8, 1fr); }
+}
+@media (max-width: 880px) {
+  .srv-cores { grid-template-columns: repeat(6, 1fr); }
+}
+@media (max-width: 640px) {
+  .srv-cores { grid-template-columns: repeat(4, 1fr); }
+}
+@media (max-width: 460px) {
+  .srv-cores { grid-template-columns: repeat(3, 1fr); }
+}
+@media (max-width: 340px) {
+  .srv-cores { grid-template-columns: repeat(2, 1fr); }
 }
 .core {
   background: var(--surface-2);
