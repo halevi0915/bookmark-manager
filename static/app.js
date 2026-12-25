@@ -43,43 +43,47 @@ function newId() {
 }
 
 // ===========================================================================
-// Boot animation (skippable, non-blocking)
+// Boot animation (SteamOS-like centered ring loader; skippable, non-blocking)
 // ===========================================================================
-function runBoot() {
-  const overlay = $("#boot-overlay");
-  const textNode = $("#boot-text");
-  if (!overlay || !textNode) return;
+// When finished (or skipped) the overlay fades out and the logo is "parked"
+// in the top-right corner as a persistent mark. If the boot animation is
+// disabled in settings, we skip straight to the parked logo. Never blocks
+// init(): previews/clock/data all load regardless.
+function parkLogo() {
+  const mark = $("#logo-mark");
+  if (mark) mark.classList.add("show");
+}
 
-  const lines = [
-    "> initializing dashboard...",
-    "> mounting /api endpoints",
-    "> ok",
-  ];
-  const full = lines.join("\n") + "\n";
-  let i = 0;
+function runBoot(enabled) {
+  const overlay = $("#boot-overlay");
+  if (!overlay) { parkLogo(); return; }
+
+  // Skipped by default / disabled: the overlay stays hidden (it ships with
+  // the `hidden` class in the markup, so nothing flashes), just park the mark.
+  if (!enabled) {
+    overlay.classList.add("hidden");
+    parkLogo();
+    return;
+  }
+
+  // Enabled: reveal the overlay (it is hidden by default in the markup).
+  overlay.classList.remove("hidden");
 
   let dismissed = false;
   const dismiss = () => {
     if (dismissed) return;
     dismissed = true;
-    clearInterval(timer);
-    overlay.classList.add("hidden");
+    clearTimeout(autoTimer);
+    overlay.classList.add("hidden"); // CSS fades it out
     document.removeEventListener("keydown", dismiss);
+    parkLogo();
   };
 
-  // ~400ms total type-out, then auto-dismiss shortly after.
-  const step = Math.max(8, Math.floor(400 / full.length));
-  const timer = setInterval(() => {
-    i += 1;
-    textNode.textContent = full.slice(0, i);
-    if (i >= full.length) {
-      clearInterval(timer);
-      setTimeout(dismiss, 120);
-    }
-  }, step);
-
+  // Short (~1s) then auto-dismiss. Skippable via click / key / button.
+  const autoTimer = setTimeout(dismiss, 1000);
   overlay.addEventListener("click", dismiss);
-  $("#boot-skip").addEventListener("click", (e) => { e.stopPropagation(); dismiss(); });
+  const skip = $("#boot-skip");
+  if (skip) skip.addEventListener("click", (e) => { e.stopPropagation(); dismiss(); });
   document.addEventListener("keydown", dismiss);
 }
 
@@ -106,61 +110,33 @@ function initTabs() {
 }
 
 // ===========================================================================
-// Welcome: clock + ASCII banner
+// Welcome: large centered clock, date, and time-of-day greeting
 // ===========================================================================
-const ASCII_BANNER = [
-  " ___   ___   ___  _  _  ___  ___   ___   ___  ___ ",
-  "|   \\ / _ \\ / __|| || || _ )/ _ \\ / _ \\ | _ \\|   \\",
-  "| |) | (_) |\\__ \\| __ || _ \\ (_) | (_) ||   /| |) |",
-  "|___/ \\___/ |___/|_||_||___/\\___/ \\___/ |_|_\\|___/",
-].join("\n");
+function greetingFor(hour) {
+  if (hour < 5) return "good night";
+  if (hour < 12) return "good morning";
+  if (hour < 18) return "good afternoon";
+  return "good evening";
+}
 
 function initClock() {
-  const banner = $(".ascii-banner");
-  if (banner) banner.textContent = ASCII_BANNER;
-
   const clock = $("#clock");
   const dateEl = $("#date");
+  const greetEl = $("#greeting");
+  if (!clock) return;
   const pad = (n) => String(n).padStart(2, "0");
   const tick = () => {
     const now = new Date();
     clock.textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-    dateEl.textContent = now.toLocaleDateString(undefined, {
-      weekday: "long", year: "numeric", month: "long", day: "numeric",
-    });
+    if (dateEl) {
+      dateEl.textContent = now.toLocaleDateString(undefined, {
+        weekday: "long", year: "numeric", month: "long", day: "numeric",
+      });
+    }
+    if (greetEl) greetEl.textContent = greetingFor(now.getHours());
   };
   tick();
   setInterval(tick, 1000);
-}
-
-// ===========================================================================
-// Scratchpad (autosave debounced ~500ms)
-// ===========================================================================
-function initScratchpad() {
-  const ta = $("#scratchpad");
-  const status = $("#scratch-status");
-  if (!ta) return;
-
-  api("/api/scratchpad")
-    .then((d) => { ta.value = (d && d.text) || ""; })
-    .catch(() => {});
-
-  const save = debounce(async () => {
-    try {
-      await api("/api/scratchpad", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: ta.value }),
-      });
-      status.textContent = "saved";
-      status.classList.add("ok");
-      setTimeout(() => { status.textContent = ""; status.classList.remove("ok"); }, 1200);
-    } catch {
-      status.textContent = "save failed";
-    }
-  }, 500);
-
-  ta.addEventListener("input", () => { status.textContent = "..."; save(); });
 }
 
 // ===========================================================================
@@ -176,66 +152,114 @@ function renderCategories() {
   cats.forEach((c) => list.appendChild(el("option", { value: c })));
 }
 
-function bookmarkTile(bm) {
+function bookmarkCard(bm) {
   // Anchor href is the verbatim stored url (no sanitizing/rewriting).
-  const link = el("a", { class: "bm-link", href: bm.url, rel: "noopener noreferrer" }, [
-    el("span", { class: "bm-name", text: bm.name || bm.url }),
-    el("span", { class: "bm-url", text: bm.url }),
-  ]);
-  if (bm.category) link.appendChild(el("span", { class: "bm-cat", text: bm.category }));
+  const delBtn = el("button", {
+    class: "delete-btn",
+    type: "button",
+    title: "Delete",
+    text: "\u2715",
+  });
+  const editBtn = el("button", {
+    class: "edit-btn",
+    type: "button",
+    title: "Edit",
+    text: "\u270e",
+  });
 
-  const editBtn = el("button", { class: "icon-btn", type: "button", text: "edit" });
-  const delBtn = el("button", { class: "icon-btn", type: "button", text: "del" });
-  const tile = el("div", { class: "bm-tile" }, [
-    link,
-    el("div", { class: "bm-actions" }, [editBtn, delBtn]),
+  const card = el("a", {
+    class: "card",
+    href: bm.url,
+    target: "_blank",
+    rel: "noopener noreferrer",
+  }, [
+    el("div", { class: "card-body" }, [
+      el("span", { class: "bookmark-name", text: bm.name || bm.url }),
+      el("span", { class: "bookmark-url", text: bm.url }),
+    ]),
+    el("div", { class: "card-actions" }, [editBtn, delBtn]),
   ]);
 
-  delBtn.addEventListener("click", async () => {
+  delBtn.addEventListener("click", async (e) => {
+    // Keep the card's link from navigating when acting on the controls.
+    e.preventDefault();
+    e.stopPropagation();
     try {
       await api(`/api/bookmarks/${encodeURIComponent(bm.id)}`, { method: "DELETE" });
       await loadBookmarks();
-    } catch (e) { console.error(e); }
+    } catch (err) { console.error(err); }
   });
 
-  editBtn.addEventListener("click", () => {
-    const urlIn = el("input", { type: "text", value: bm.url, placeholder: "url" });
-    const nameIn = el("input", { type: "text", value: bm.name, placeholder: "name" });
-    const catIn = el("input", { type: "text", value: bm.category || "", placeholder: "category" });
-    const saveBtn = el("button", { class: "icon-btn", type: "button", text: "save" });
-    const cancelBtn = el("button", { class: "icon-btn", type: "button", text: "cancel" });
-    const editor = el("div", { class: "bm-edit" }, [
-      urlIn, nameIn, catIn,
-      el("div", { class: "bm-edit-actions" }, [saveBtn, cancelBtn]),
-    ]);
-    tile.textContent = "";
-    tile.appendChild(editor);
-
-    cancelBtn.addEventListener("click", () => renderBookmarks());
-    saveBtn.addEventListener("click", async () => {
-      try {
-        await api(`/api/bookmarks/${encodeURIComponent(bm.id)}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url: urlIn.value, name: nameIn.value, category: catIn.value }),
-        });
-        await loadBookmarks();
-      } catch (e) { console.error(e); }
-    });
+  editBtn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openBookmarkEditor(card, bm);
   });
 
-  return tile;
+  return card;
+}
+
+function openBookmarkEditor(card, bm) {
+  const urlIn = el("input", { type: "text", value: bm.url, placeholder: "url" });
+  const nameIn = el("input", { type: "text", value: bm.name || "", placeholder: "name" });
+  const catIn = el("input", {
+    type: "text",
+    value: bm.category || "",
+    placeholder: "category",
+  });
+  catIn.setAttribute("list", "bm-categories");
+  const saveBtn = el("button", { class: "icon-btn", type: "button", text: "save" });
+  const cancelBtn = el("button", { class: "icon-btn", type: "button", text: "cancel" });
+  const editor = el("div", { class: "bm-edit" }, [
+    urlIn, nameIn, catIn,
+    el("div", { class: "bm-edit-actions" }, [saveBtn, cancelBtn]),
+  ]);
+  // Swap the anchor card for a non-navigating editor box in place.
+  const box = el("div", { class: "card card--editing" }, [editor]);
+  card.replaceWith(box);
+
+  cancelBtn.addEventListener("click", () => renderBookmarks());
+  saveBtn.addEventListener("click", async () => {
+    try {
+      await api(`/api/bookmarks/${encodeURIComponent(bm.id)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: urlIn.value, name: nameIn.value, category: catIn.value }),
+      });
+      await loadBookmarks();
+    } catch (err) { console.error(err); }
+  });
+  urlIn.focus();
 }
 
 function renderBookmarks() {
-  const grid = $("#bookmark-grid");
-  if (!grid) return;
-  grid.textContent = "";
+  const root = $("#bookmark-categories");
+  if (!root) return;
+  root.textContent = "";
+
   if (bookmarks.length === 0) {
-    grid.appendChild(el("p", { class: "note", text: "no bookmarks yet" }));
-  } else {
-    bookmarks.forEach((bm) => grid.appendChild(bookmarkTile(bm)));
+    root.appendChild(el("p", { class: "empty", text: "No bookmarks yet." }));
+    renderCategories();
+    return;
   }
+
+  // Group bookmarks by category, preserving first-seen order of categories.
+  const groups = new Map();
+  bookmarks.forEach((bm) => {
+    const cat = bm.category || "uncategorized";
+    if (!groups.has(cat)) groups.set(cat, []);
+    groups.get(cat).push(bm);
+  });
+
+  groups.forEach((items, cat) => {
+    const grid = el("div", { class: "card-grid" }, items.map(bookmarkCard));
+    const folder = el("details", { class: "folder", open: true }, [
+      el("summary", { class: "folder-title", text: cat }),
+      grid,
+    ]);
+    root.appendChild(folder);
+  });
+
   renderCategories();
 }
 
@@ -307,63 +331,178 @@ function cardEl(card) {
     dataset: { cardId: card.id },
   }, [nameEl]);
 
+  // Suppress the trailing synthetic click that fires after a drag released on
+  // the origin card. `dragend` clears the `dragging` class before that click,
+  // so the class check alone isn't enough; this short-lived flag covers it.
+  let wasDragging = false;
+
   // Native HTML5 drag-and-drop source.
   node.addEventListener("dragstart", (e) => {
     e.dataTransfer.setData("text/plain", card.id);
     e.dataTransfer.effectAllowed = "move";
     node.classList.add("dragging");
+    wasDragging = true;
   });
-  node.addEventListener("dragend", () => node.classList.remove("dragging"));
+  node.addEventListener("dragend", () => {
+    node.classList.remove("dragging");
+    // Clear after the current task so the click fired by this same drag is
+    // still suppressed, but later genuine clicks open the detail view.
+    setTimeout(() => { wasDragging = false; }, 0);
+  });
 
-  // Click to expand/edit the small description inline.
-  node.addEventListener("click", (e) => {
-    if (e.target.tagName === "TEXTAREA") return;
-    if (node.querySelector(".card-desc")) return;
-    const desc = el("textarea", {
-      class: "card-desc",
-      value: card.description || "",
-      placeholder: "description...",
-      spellcheck: false,
-    });
-    desc.addEventListener("click", (ev) => ev.stopPropagation());
-    desc.addEventListener("input", () => {
-      card.description = desc.value;
-      queueBoardSave();
-    });
-    node.appendChild(desc);
-    desc.focus();
+  // Click opens the Jira-like detail view (editable title + description).
+  node.addEventListener("click", () => {
+    if (node.classList.contains("dragging") || wasDragging) return;
+    openCardDetail(card);
   });
 
   return node;
+}
+
+// ---- Card detail view (modal) ----------------------------------------------
+function closeCardDetail() {
+  const existing = $("#card-detail-overlay");
+  if (existing) existing.remove();
+}
+
+function openCardDetail(card) {
+  closeCardDetail();
+
+  const titleIn = el("input", {
+    class: "detail-title",
+    type: "text",
+    value: card.name || "",
+    placeholder: "title",
+  });
+  titleIn.addEventListener("input", () => {
+    card.name = titleIn.value;
+    renderBoard();
+    queueBoardSave();
+  });
+
+  const descIn = el("textarea", {
+    class: "detail-desc",
+    value: card.description || "",
+    placeholder: "description...",
+    spellcheck: false,
+  });
+  descIn.addEventListener("input", () => {
+    card.description = descIn.value;
+    queueBoardSave();
+  });
+
+  const closeBtn = el("button", { class: "detail-close", type: "button", text: "\u2715", title: "Close" });
+  closeBtn.addEventListener("click", closeCardDetail);
+
+  const panel = el("div", { class: "card-detail" }, [
+    el("div", { class: "detail-head" }, [
+      el("span", { class: "detail-label", text: "card" }),
+      closeBtn,
+    ]),
+    titleIn,
+    el("label", { class: "detail-sub", text: "description" }),
+    descIn,
+  ]);
+  panel.addEventListener("click", (e) => e.stopPropagation());
+
+  const overlay = el("div", { id: "card-detail-overlay", class: "detail-overlay" }, [panel]);
+  overlay.addEventListener("click", closeCardDetail);
+  document.addEventListener("keydown", function esc(e) {
+    if (e.key === "Escape") { closeCardDetail(); document.removeEventListener("keydown", esc); }
+  });
+
+  document.body.appendChild(overlay);
+  titleIn.focus();
+}
+
+function startColumnRename(column, nameEl) {
+  const input = el("input", { class: "col-name-input", type: "text", value: column.name });
+  let done = false;
+  const commit = () => {
+    if (done) return;
+    done = true;
+    column.name = input.value;
+    renderBoard();
+    queueBoardSave();
+  };
+  const cancel = () => {
+    if (done) return;
+    done = true;
+    renderBoard();
+  };
+  input.addEventListener("blur", commit);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); input.blur(); }
+    if (e.key === "Escape") { e.preventDefault(); cancel(); }
+  });
+  nameEl.replaceWith(input);
+  input.focus();
+  input.select();
 }
 
 function columnEl(column) {
   const cards = board.cards.filter((c) => c.columnId === column.id);
 
   const nameEl = el("div", { class: "col-name", text: column.name, title: "click to rename" });
-  nameEl.addEventListener("click", () => {
-    const input = el("input", { class: "col-name-input", type: "text", value: column.name });
+  nameEl.addEventListener("click", () => startColumnRename(column, nameEl));
+
+  const count = el("span", { class: "col-count", text: String(cards.length) });
+
+  const delCol = el("button", {
+    class: "col-delete",
+    type: "button",
+    title: "delete column",
+    text: "\u2715",
+  });
+  delCol.addEventListener("click", () => {
+    const idx = board.columns.findIndex((c) => c.id === column.id);
+    board.columns.splice(idx, 1);
+    // Reassign this column's cards to the first remaining column (matches the
+    // server's orphan-reassignment), or drop them if no columns remain.
+    const fallback = board.columns[0];
+    if (fallback) {
+      board.cards.forEach((c) => { if (c.columnId === column.id) c.columnId = fallback.id; });
+    } else {
+      board.cards = board.cards.filter((c) => c.columnId !== column.id);
+    }
+    renderBoard();
+    queueBoardSave();
+  });
+
+  const header = el("div", { class: "col-header" }, [
+    nameEl,
+    el("div", { class: "col-header-right" }, [count, delCol]),
+  ]);
+
+  const cardsWrap = el("div", { class: "col-cards" }, cards.map(cardEl));
+
+  const addBtn = el("button", { class: "add-card-btn", type: "button", text: "+ add card" });
+  addBtn.addEventListener("click", () => {
+    const input = el("input", { class: "col-name-input", type: "text", placeholder: "card name" });
+    let done = false;
     const commit = () => {
-      column.name = input.value;
+      if (done) return;
+      done = true;
+      const name = input.value.trim();
+      if (name) {
+        board.cards.push({ id: newId(), columnId: column.id, name, description: "" });
+        queueBoardSave();
+      }
       renderBoard();
-      queueBoardSave();
     };
     input.addEventListener("blur", commit);
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter") { e.preventDefault(); input.blur(); }
-      if (e.key === "Escape") renderBoard();
+      if (e.key === "Escape") { done = true; renderBoard(); }
     });
-    nameEl.replaceWith(input);
+    addBtn.replaceWith(input);
     input.focus();
-    input.select();
   });
-
-  const cardsWrap = el("div", { class: "col-cards" }, cards.map(cardEl));
 
   const colNode = el("div", {
     class: "board-col",
     dataset: { columnId: column.id },
-  }, [nameEl, cardsWrap]);
+  }, [header, cardsWrap, addBtn]);
 
   // Drop target.
   colNode.addEventListener("dragover", (e) => {
@@ -371,7 +510,10 @@ function columnEl(column) {
     e.dataTransfer.dropEffect = "move";
     colNode.classList.add("drop-target");
   });
-  colNode.addEventListener("dragleave", () => colNode.classList.remove("drop-target"));
+  colNode.addEventListener("dragleave", (e) => {
+    // Only clear when the pointer actually left the column, not a child.
+    if (!colNode.contains(e.relatedTarget)) colNode.classList.remove("drop-target");
+  });
   colNode.addEventListener("drop", (e) => {
     e.preventDefault();
     colNode.classList.remove("drop-target");
@@ -384,28 +526,22 @@ function columnEl(column) {
     }
   });
 
-  const addBtn = el("button", { class: "add-card-btn", type: "button", text: "+ add card" });
-  addBtn.addEventListener("click", () => {
-    const input = el("input", { class: "col-name-input", type: "text", placeholder: "card name" });
-    const commit = () => {
-      const name = input.value.trim();
-      if (name) {
-        board.cards.push({ id: newId(), columnId: column.id, name, description: "" });
-        queueBoardSave();
-      }
-      renderBoard();
-    };
-    input.addEventListener("blur", commit);
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") { e.preventDefault(); input.blur(); }
-      if (e.key === "Escape") renderBoard();
-    });
-    addBtn.replaceWith(input);
-    input.focus();
-  });
-  colNode.appendChild(addBtn);
-
   return colNode;
+}
+
+function addColumnTile() {
+  const tile = el("button", {
+    class: "add-column-tile",
+    type: "button",
+    text: "+ add column",
+  });
+  tile.addEventListener("click", () => {
+    const n = board.columns.length + 1;
+    board.columns.push({ id: newId(), name: `Column ${n}` });
+    renderBoard();
+    queueBoardSave();
+  });
+  return tile;
 }
 
 function renderBoard() {
@@ -413,6 +549,7 @@ function renderBoard() {
   if (!wrap) return;
   wrap.textContent = "";
   board.columns.forEach((col) => wrap.appendChild(columnEl(col)));
+  wrap.appendChild(addColumnTile());
 }
 
 async function loadBoard() {
@@ -427,33 +564,29 @@ async function loadBoard() {
 }
 
 function initBoard() {
-  const addCol = $("#board-add-col");
-  const delCol = $("#board-del-col");
-  if (addCol) {
-    addCol.addEventListener("click", () => {
-      const n = board.columns.length + 1;
-      board.columns.push({ id: newId(), name: `Column ${n}` });
-      renderBoard();
-      queueBoardSave();
-    });
-  }
-  if (delCol) {
-    delCol.addEventListener("click", () => {
-      if (board.columns.length === 0) return;
-      const removed = board.columns.pop();
-      // Drop cards that belonged to the removed column.
-      board.cards = board.cards.filter((c) => c.columnId !== removed.id);
-      renderBoard();
-      queueBoardSave();
-    });
-  }
+  // Columns are managed per-column (rename/delete) plus a trailing add-column
+  // tile rendered by renderBoard(); there are no global +/- controls.
   loadBoard();
 }
 
 // ===========================================================================
-// Server info (HOST stats; poll while visible)
+// Server info: dense read-only host dashboard (psutil payload; poll visible)
 // ===========================================================================
-let serverTimer = null;
+
+// Single tunable default. FEAT-004 may override at runtime via a settings
+// value (window.__settings.serverRefreshMs); this constant is the fallback.
+const SERVER_REFRESH_MS = 1000;
+
+function serverRefreshMs() {
+  const s = window.__settings;
+  const v = s && Number(s.serverRefreshMs);
+  return Number.isFinite(v) && v >= 100 ? v : SERVER_REFRESH_MS;
+}
+
+let serverTimer = null; // schedules the next fetch
+let serverRingRAF = null; // animation frame for the fill ring
+let serverCycleStart = 0; // timestamp the current refresh cycle began
+let netPrev = null; // { bytes_sent, bytes_recv, t } from the previous sample
 
 function fmtBytes(n) {
   if (typeof n !== "number" || !isFinite(n)) return "n/a";
@@ -476,6 +609,14 @@ function fmtDuration(sec) {
   return parts.join(" ");
 }
 
+// Bytes-per-second -> human rate. Reuses the byte scale, suffixed "/s".
+function fmtRate(bytesPerSec) {
+  if (typeof bytesPerSec !== "number" || !isFinite(bytesPerSec) || bytesPerSec < 0) {
+    return "n/a";
+  }
+  return `${fmtBytes(bytesPerSec)}/s`;
+}
+
 function stat(label, value, sub, percent) {
   const children = [
     el("div", { class: "stat-label", text: label }),
@@ -490,53 +631,512 @@ function stat(label, value, sub, percent) {
   return el("div", { class: "stat" }, children);
 }
 
+function section(title, body) {
+  return el("div", { class: "srv-section" }, [
+    el("div", { class: "srv-section-title", text: title }),
+    body,
+  ]);
+}
+
+// Build a single SVG circle whose stroke is drawn as a dash and whose offset
+// animates toward full across the refresh interval. Returns { svg, fill }.
+const RING_R = 16;
+const RING_CIRC = 2 * Math.PI * RING_R;
+
+function buildRing() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "srv-ring");
+  svg.setAttribute("width", "40");
+  svg.setAttribute("height", "40");
+  svg.setAttribute("viewBox", "0 0 40 40");
+
+  const track = document.createElementNS(ns, "circle");
+  track.setAttribute("class", "srv-ring-track");
+  track.setAttribute("cx", "20");
+  track.setAttribute("cy", "20");
+  track.setAttribute("r", String(RING_R));
+  track.setAttribute("fill", "none");
+  track.setAttribute("stroke-width", "4");
+
+  const fill = document.createElementNS(ns, "circle");
+  fill.setAttribute("class", "srv-ring-fill");
+  fill.setAttribute("cx", "20");
+  fill.setAttribute("cy", "20");
+  fill.setAttribute("r", String(RING_R));
+  fill.setAttribute("fill", "none");
+  fill.setAttribute("stroke-width", "4");
+  fill.setAttribute("stroke-linecap", "round");
+  fill.setAttribute("stroke-dasharray", String(RING_CIRC));
+  fill.setAttribute("stroke-dashoffset", String(RING_CIRC));
+
+  svg.appendChild(track);
+  svg.appendChild(fill);
+  return { svg, fill };
+}
+
+// Fixed scaffold (top bar with ring + countdown + identity, and the section
+// hosts) is built once so live refreshes only patch the values in place.
+function buildServerScaffold(root) {
+  root.textContent = "";
+
+  const { svg, fill } = buildRing();
+  const countVal = el("span", { class: "srv-countdown-val", text: "--" });
+  const refresh = el("div", { class: "srv-refresh" }, [
+    svg,
+    el("div", { class: "srv-countdown" }, [
+      countVal,
+      el("span", { class: "srv-countdown-label", text: "next refresh" }),
+    ]),
+  ]);
+
+  const hostEl = el("span", { class: "srv-ident-host", text: "" });
+  const platEl = el("span", { class: "srv-ident-plat", text: "" });
+  const ident = el("div", { class: "srv-ident" }, [hostEl, platEl]);
+
+  const topbar = el("div", { class: "srv-topbar" }, [refresh, ident]);
+
+  const cpuBody = el("div", {});
+  const memBody = el("div", { class: "srv-grid" });
+  const diskBody = el("div", { class: "srv-grid" });
+  const netBody = el("div", {});
+  const sysBody = el("div", { class: "srv-grid" });
+
+  root.appendChild(topbar);
+  root.appendChild(section("CPU", cpuBody));
+  root.appendChild(section("Memory", memBody));
+  root.appendChild(section("Disks", diskBody));
+  root.appendChild(section("Network", netBody));
+  root.appendChild(section("System", sysBody));
+
+  return { ringFill: fill, countVal, hostEl, platEl, cpuBody, memBody, diskBody, netBody, sysBody };
+}
+
+let serverEls = null; // cached scaffold references for the current panel
+
+function renderCpu(body, cpu) {
+  body.textContent = "";
+  const grid = el("div", { class: "srv-grid" });
+
+  const pct = Number(cpu.percent) || 0;
+  grid.appendChild(stat("CPU usage", `${pct.toFixed(1)}%`, null, pct));
+
+  const logical = cpu.count_logical;
+  const physical = cpu.count_physical;
+  grid.appendChild(stat(
+    "Cores",
+    `${physical != null ? physical : "?"} / ${logical != null ? logical : "?"}`,
+    "physical / logical",
+  ));
+
+  if (typeof cpu.freq_mhz === "number" && cpu.freq_mhz > 0) {
+    grid.appendChild(stat("Frequency", `${(cpu.freq_mhz / 1000).toFixed(2)} GHz`,
+      `${Math.round(cpu.freq_mhz)} MHz`));
+  }
+  body.appendChild(grid);
+
+  // Per-core mini bars: one per logical core.
+  const cores = Array.isArray(cpu.per_core) ? cpu.per_core : [];
+  if (cores.length) {
+    const wrap = el("div", { class: "srv-cores" });
+    cores.forEach((v, i) => {
+      const cp = Number(v) || 0;
+      const bar = el("div", { class: "bar" }, [el("span", {})]);
+      bar.firstChild.style.width = `${Math.max(0, Math.min(100, cp))}%`;
+      wrap.appendChild(el("div", { class: "core" }, [
+        el("div", { class: "core-head" }, [
+          el("span", { class: "core-id", text: `c${i}` }),
+          el("span", { class: "core-pct", text: `${cp.toFixed(0)}%` }),
+        ]),
+        bar,
+      ]));
+    });
+    body.appendChild(wrap);
+  }
+}
+
+function renderMemory(body, mem) {
+  body.textContent = "";
+  const vpct = Number(mem.percent) || 0;
+  body.appendChild(stat(
+    "RAM",
+    `${fmtBytes(mem.used)} / ${fmtBytes(mem.total)}`,
+    `${vpct.toFixed(1)}% used  \u00b7  ${fmtBytes(mem.available)} available`,
+    vpct,
+  ));
+  const swap = mem.swap || {};
+  const spct = Number(swap.percent) || 0;
+  body.appendChild(stat(
+    "Swap",
+    `${fmtBytes(swap.used)} / ${fmtBytes(swap.total)}`,
+    `${spct.toFixed(1)}% used`,
+    spct,
+  ));
+}
+
+function renderDisks(body, disks, diskIo) {
+  body.textContent = "";
+  (Array.isArray(disks) ? disks : []).forEach((dk) => {
+    const pct = Number(dk.percent) || 0;
+    const tile = stat(
+      dk.mountpoint || dk.device || "disk",
+      `${fmtBytes(dk.used)} / ${fmtBytes(dk.total)}`,
+      `${pct.toFixed(1)}% used  \u00b7  ${fmtBytes(dk.free)} free`,
+      pct,
+    );
+    const meta = el("div", { class: "stat-meta",
+      text: `${dk.device || ""}  ${dk.fstype || ""}`.trim() });
+    tile.appendChild(meta);
+    body.appendChild(tile);
+  });
+
+  if (diskIo && typeof diskIo === "object") {
+    body.appendChild(stat(
+      "Disk I/O",
+      `\u2191 ${fmtBytes(diskIo.write_bytes)}  \u2193 ${fmtBytes(diskIo.read_bytes)}`,
+      `${diskIo.write_count} writes  \u00b7  ${diskIo.read_count} reads`,
+    ));
+  }
+}
+
+function renderNetwork(body, netIo, netAddrs) {
+  body.textContent = "";
+  const grid = el("div", { class: "srv-grid" });
+  const io = netIo || {};
+
+  grid.appendChild(stat(
+    "Transferred",
+    `\u2191 ${fmtBytes(io.bytes_sent)}  \u2193 ${fmtBytes(io.bytes_recv)}`,
+    `${io.packets_sent != null ? io.packets_sent : "?"} pkts sent  \u00b7  ${io.packets_recv != null ? io.packets_recv : "?"} pkts recv`,
+  ));
+
+  // Throughput: rate of change of counters between successive refreshes.
+  const now = performance.now();
+  let upRate = null;
+  let downRate = null;
+  if (netIo && netPrev && now > netPrev.t) {
+    const dt = (now - netPrev.t) / 1000;
+    upRate = Math.max(0, (io.bytes_sent - netPrev.bytes_sent) / dt);
+    downRate = Math.max(0, (io.bytes_recv - netPrev.bytes_recv) / dt);
+  }
+  grid.appendChild(stat(
+    "Throughput",
+    upRate == null
+      ? "\u2191 n/a  \u2193 n/a"
+      : `\u2191 ${fmtRate(upRate)}  \u2193 ${fmtRate(downRate)}`,
+    "rate since last refresh",
+  ));
+  if (netIo) {
+    netPrev = { bytes_sent: io.bytes_sent, bytes_recv: io.bytes_recv, t: now };
+  }
+  body.appendChild(grid);
+
+  // Interface addresses, when the payload carries them.
+  const ifaces = netAddrs && typeof netAddrs === "object" ? netAddrs : {};
+  const names = Object.keys(ifaces);
+  if (names.length) {
+    const wrap = el("div", { class: "srv-ifaces" });
+    names.forEach((name) => {
+      const rows = (ifaces[name] || []).map((a) =>
+        el("div", { class: "iface-addr" }, [
+          el("span", { class: "fam", text: a.family || "" }),
+          el("span", { class: "adr", text: a.address || "" }),
+        ]));
+      wrap.appendChild(el("div", { class: "iface" }, [
+        el("div", { class: "iface-name", text: name }),
+        ...rows,
+      ]));
+    });
+    body.appendChild(wrap);
+  }
+}
+
+function renderSystem(body, d) {
+  body.textContent = "";
+  const load = Array.isArray(d.load_average)
+    ? d.load_average.map((x) => Number(x).toFixed(2)).join("  /  ")
+    : "n/a";
+  const bootDate = typeof d.boot_time === "number"
+    ? new Date(d.boot_time * 1000).toLocaleString()
+    : "n/a";
+
+  body.appendChild(stat("Uptime", fmtDuration(d.uptime_seconds)));
+  body.appendChild(stat("Boot time", bootDate));
+  body.appendChild(stat("Processes", d.processes != null ? String(d.processes) : "n/a"));
+  body.appendChild(stat("load avg (1m / 5m / 15m)", load));
+}
+
 async function refreshServerInfo() {
-  const grid = $("#server-info");
-  if (!grid) return;
+  const root = $("#server-info");
+  if (!root) return;
+  if (!serverEls || !root.firstChild) {
+    serverEls = buildServerScaffold(root);
+  }
   let d;
   try {
     d = await api("/api/server-info");
   } catch {
-    grid.textContent = "";
-    grid.appendChild(el("p", { class: "note", text: "failed to load server info" }));
+    root.textContent = "";
+    root.appendChild(el("p", { class: "note", text: "failed to load server info" }));
+    serverEls = null;
     return;
   }
-  const cpu = d.cpu || {};
-  const mem = d.memory || {};
-  const disk = d.disk || {};
-  const load = Array.isArray(cpu.load_average)
-    ? cpu.load_average.map((x) => Number(x).toFixed(2)).join("  ")
-    : "n/a";
+  const e = serverEls;
+  e.hostEl.textContent = d.hostname || "n/a";
+  e.platEl.textContent = d.platform || "";
+  renderCpu(e.cpuBody, d.cpu || {});
+  renderMemory(e.memBody, d.memory || {});
+  renderDisks(e.diskBody, d.disks, d.disk_io);
+  renderNetwork(e.netBody, d.net_io, d.net_addrs);
+  renderSystem(e.sysBody, d);
+}
 
-  grid.textContent = "";
-  grid.appendChild(stat("CPU", `${Number(cpu.percent || 0).toFixed(0)}%`,
-    `${cpu.count != null ? cpu.count + " cores" : ""}`, Number(cpu.percent) || 0));
-  grid.appendChild(stat("Memory", `${fmtBytes(mem.used)} / ${fmtBytes(mem.total)}`,
-    `${Number(mem.percent || 0).toFixed(0)}% used`, Number(mem.percent) || 0));
-  grid.appendChild(stat("Disk", `${fmtBytes(disk.used)} / ${fmtBytes(disk.total)}`,
-    `${Number(disk.percent || 0).toFixed(0)}% used`, Number(disk.percent) || 0));
-  grid.appendChild(stat("Uptime", fmtDuration(d.uptime_seconds)));
-  grid.appendChild(stat("Load avg", load, "1m  5m  15m"));
-  grid.appendChild(stat("Host", d.hostname || "n/a", d.platform || ""));
+// Smoothly advance the fill ring + numeric countdown toward the next refresh.
+function animateRing() {
+  if (!serverEls) return;
+  const interval = serverRefreshMs();
+  const elapsed = performance.now() - serverCycleStart;
+  const frac = Math.max(0, Math.min(1, elapsed / interval));
+  // Offset goes from full circumference (empty) to 0 (full ring).
+  serverEls.ringFill.setAttribute("stroke-dashoffset", String(RING_CIRC * (1 - frac)));
+  const remaining = Math.max(0, (interval - elapsed) / 1000);
+  serverEls.countVal.textContent = `${remaining.toFixed(1)}s`;
+  serverRingRAF = requestAnimationFrame(animateRing);
+}
+
+function stopServerLoop() {
+  if (serverTimer) { clearTimeout(serverTimer); serverTimer = null; }
+  if (serverRingRAF) { cancelAnimationFrame(serverRingRAF); serverRingRAF = null; }
+}
+
+function serverTick() {
+  const panel = $('.panel[data-panel="server"]');
+  if (!panel || panel.hidden) { stopServerLoop(); return; }
+  serverCycleStart = performance.now();
+  refreshServerInfo();
+  serverTimer = setTimeout(serverTick, serverRefreshMs());
+}
+
+// Restart the poll/ring loop so a refresh-interval change applies promptly
+// instead of waiting out the already-scheduled (old-interval) tick. No-op
+// when the Server tab isn't the active panel.
+function restartServerLoop() {
+  const panel = $('.panel[data-panel="server"]');
+  if (!panel || panel.hidden) return;
+  stopServerLoop();
+  serverCycleStart = performance.now();
+  serverTick();
+  animateRing();
 }
 
 function initServer() {
   tabHooks["server"] = () => {
-    refreshServerInfo();
-    if (serverTimer) clearInterval(serverTimer);
-    serverTimer = setInterval(() => {
-      const panel = $('.panel[data-panel="server"]');
-      if (panel && !panel.hidden) refreshServerInfo();
-      else { clearInterval(serverTimer); serverTimer = null; }
-    }, 3000);
+    stopServerLoop();
+    serverEls = null; // rebuild scaffold fresh each time the tab is shown
+    netPrev = null; // reset throughput baseline
+    serverCycleStart = performance.now();
+    serverTick();
+    animateRing();
   };
 }
 
 // ===========================================================================
-// Data: export / import
+// Welcome previews: compact read-only cards that click through to full tabs
 // ===========================================================================
-function initData() {
-  // Ensure the export anchor points at the download endpoint.
+// Each card's header click jumps to the corresponding full tab via showTab().
+// User-supplied strings go through el()'s text: -> textContent (never HTML).
+function previewCard(tabName, title, bodyNode) {
+  const header = el("button", {
+    class: "preview-head",
+    type: "button",
+    title: `open ${title}`,
+  }, [
+    el("span", { class: "preview-title", text: title }),
+    el("span", { class: "preview-open", text: "open \u2192" }),
+  ]);
+  header.addEventListener("click", () => showTab(tabName));
+  return el("div", { class: "preview-card" }, [header, bodyNode]);
+}
+
+function renderBookmarksPreview(body) {
+  body.textContent = "";
+  if (!bookmarks.length) {
+    body.appendChild(el("p", { class: "preview-empty", text: "No bookmarks yet." }));
+    return;
+  }
+  const tiles = el("div", { class: "preview-tiles" });
+  bookmarks.slice(0, 6).forEach((bm) => {
+    tiles.appendChild(el("a", {
+      class: "preview-tile",
+      href: bm.url,
+      target: "_blank",
+      rel: "noopener noreferrer",
+      text: bm.name || bm.url,
+    }));
+  });
+  body.appendChild(tiles);
+}
+
+function renderBoardPreview(body) {
+  body.textContent = "";
+  const cols = Array.isArray(board.columns) ? board.columns : [];
+  if (!cols.length) {
+    body.appendChild(el("p", { class: "preview-empty", text: "No columns yet." }));
+    return;
+  }
+  const list = el("div", { class: "preview-cols" });
+  cols.slice(0, 4).forEach((col) => {
+    const cards = board.cards.filter((c) => c.columnId === col.id);
+    const titles = cards.slice(0, 2).map((c) =>
+      el("span", { class: "preview-col-card", text: c.name || "untitled" }));
+    const summary = cards.length
+      ? titles
+      : [el("span", { class: "preview-empty", text: "empty" })];
+    list.appendChild(el("div", { class: "preview-col" }, [
+      el("div", { class: "preview-col-head" }, [
+        el("span", { class: "preview-col-name", text: col.name || "column" }),
+        el("span", { class: "preview-col-count", text: String(cards.length) }),
+      ]),
+      el("div", { class: "preview-col-cards" }, summary),
+    ]));
+  });
+  body.appendChild(list);
+}
+
+function renderServerPreview(body, info) {
+  body.textContent = "";
+  if (!info) {
+    body.appendChild(el("p", { class: "preview-empty", text: "loading..." }));
+    return;
+  }
+  const cpu = (info.cpu && Number(info.cpu.percent)) || 0;
+  const mem = (info.memory && Number(info.memory.percent)) || 0;
+  const stats = el("div", { class: "preview-stats" }, [
+    el("div", { class: "preview-stat" }, [
+      el("span", { class: "preview-stat-label", text: "CPU" }),
+      el("span", { class: "preview-stat-val", text: `${cpu.toFixed(1)}%` }),
+    ]),
+    el("div", { class: "preview-stat" }, [
+      el("span", { class: "preview-stat-label", text: "Memory" }),
+      el("span", { class: "preview-stat-val", text: `${mem.toFixed(1)}%` }),
+    ]),
+    el("div", { class: "preview-stat" }, [
+      el("span", { class: "preview-stat-label", text: "Uptime" }),
+      el("span", { class: "preview-stat-val", text: fmtDuration(info.uptime_seconds) }),
+    ]),
+  ]);
+  body.appendChild(stats);
+}
+
+let welcomeServerTimer = null;
+
+function stopWelcomeServerPoll() {
+  if (welcomeServerTimer) { clearTimeout(welcomeServerTimer); welcomeServerTimer = null; }
+}
+
+function initWelcome() {
+  const grid = $("#welcome-previews");
+  if (!grid) return;
+
+  const bmBody = el("div", { class: "preview-body" });
+  const boardBody = el("div", { class: "preview-body" });
+  const srvBody = el("div", { class: "preview-body" });
+
+  grid.textContent = "";
+  grid.appendChild(previewCard("bookmarks", "Bookmarks", bmBody));
+  grid.appendChild(previewCard("board", "Board", boardBody));
+  grid.appendChild(previewCard("server", "Server", srvBody));
+
+  const renderAll = () => {
+    renderBookmarksPreview(bmBody);
+    renderBoardPreview(boardBody);
+  };
+  renderAll();
+  renderServerPreview(srvBody, null);
+
+  // Re-render bookmark/board previews whenever the Welcome tab becomes
+  // visible so freshly-loaded data shows up.
+  tabHooks["welcome"] = () => {
+    renderAll();
+    // Light slow poll for server stats only while Welcome is visible.
+    const poll = async () => {
+      const panel = $('.panel[data-panel="welcome"]');
+      if (!panel || panel.hidden) { stopWelcomeServerPoll(); return; }
+      try {
+        const info = await api("/api/server-info");
+        renderServerPreview(srvBody, info);
+      } catch { /* leave previous preview in place */ }
+      welcomeServerTimer = setTimeout(poll, 5000);
+    };
+    stopWelcomeServerPoll();
+    poll();
+  };
+}
+
+// ===========================================================================
+// Settings: accent color, server refresh interval, boot-animation toggle,
+// plus export / import. Persisted in state.settings via /api/settings.
+// ===========================================================================
+// window.__settings is populated early in init() so accent + refresh apply
+// immediately; controls below write back through a debounced PUT.
+function applyAccent(hex) {
+  if (typeof hex === "string" && hex) {
+    document.documentElement.style.setProperty("--accent", hex);
+  }
+}
+
+const saveSettings = debounce(async (patch) => {
+  try {
+    const next = await api("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    window.__settings = next || window.__settings;
+  } catch (e) { console.error(e); }
+}, 400);
+
+function initSettings() {
+  const s = window.__settings || {};
+
+  // --- Accent color picker: live apply + debounced persist ---
+  const accent = $("#accent-picker");
+  if (accent) {
+    if (typeof s.accent === "string" && /^#[0-9a-fA-F]{6}$/.test(s.accent)) {
+      accent.value = s.accent;
+    }
+    accent.addEventListener("input", () => {
+      applyAccent(accent.value);
+      saveSettings({ accent: accent.value });
+    });
+  }
+
+  // --- Server refresh interval ---
+  const refresh = $("#refresh-interval");
+  if (refresh) {
+    if (Number.isFinite(Number(s.serverRefreshMs))) refresh.value = s.serverRefreshMs;
+    refresh.addEventListener("change", () => {
+      let v = Math.round(Number(refresh.value));
+      if (!Number.isFinite(v) || v < 100) v = 100;
+      refresh.value = v;
+      window.__settings = Object.assign({}, window.__settings, { serverRefreshMs: v });
+      saveSettings({ serverRefreshMs: v });
+      // Apply the new cadence immediately if the Server tab is live.
+      restartServerLoop();
+    });
+  }
+
+  // --- Boot-animation toggle ---
+  const boot = $("#boot-toggle");
+  if (boot) {
+    boot.checked = !!s.bootAnimation;
+    boot.addEventListener("change", () => {
+      window.__settings = Object.assign({}, window.__settings, { bootAnimation: boot.checked });
+      saveSettings({ bootAnimation: boot.checked });
+    });
+  }
+
+  // --- Export / import ---
   const exportLink = $("#export-link");
   if (exportLink) exportLink.href = "/api/export";
 
@@ -556,11 +1156,6 @@ function initData() {
       status.classList.add("ok");
       // Reload all UI state from the server.
       await Promise.all([loadBookmarks(), loadBoard()]);
-      const ta = $("#scratchpad");
-      if (ta) {
-        const sp = await api("/api/scratchpad").catch(() => null);
-        if (sp) ta.value = sp.text || "";
-      }
     } catch (e) {
       status.textContent = "import failed";
       console.error(e);
@@ -573,15 +1168,30 @@ function initData() {
 // ===========================================================================
 // Boot
 // ===========================================================================
-function init() {
-  runBoot(); // overlay only; does not block the calls below
+async function loadSettings() {
+  try {
+    const s = await api("/api/settings");
+    window.__settings = s && typeof s === "object" ? s : {};
+  } catch {
+    window.__settings = {};
+  }
+  return window.__settings;
+}
+
+async function init() {
+  // Fetch settings first so the accent + refresh interval are in effect
+  // before anything renders, and the boot animation can be gated on them.
+  const s = await loadSettings();
+  applyAccent(s.accent);
+
+  runBoot(!!s.bootAnimation); // overlay only; never blocks the calls below
   initTabs();
   initClock();
-  initScratchpad();
+  initWelcome();
   initBookmarks();
   initBoard();
   initServer();
-  initData();
+  initSettings();
   showTab("welcome");
 }
 
