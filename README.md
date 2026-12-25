@@ -12,13 +12,16 @@ a flat text file as the "database," and a minimalist dark UI.
 
 ## Data format
 
-Each line in `data/bookmarks.txt` is:
+`data/bookmarks.txt` is stored as JSON Lines: one JSON object per line, each with
+the fields `id`, `url`, `name`, and `category`:
 
 ```
-url|name|category
+{"id": "3f2a...", "url": "https://example.com", "name": "Example", "category": "work"}
 ```
 
-Avoid using `|` inside a name or category — it's the field separator.
+Because each line is a JSON object, `|`, quotes, and other characters are safe to
+use inside a name or category. Legacy `url|name|category` lines are still read and
+converted automatically, with an `id` assigned on load.
 
 ## Getting started
 
@@ -72,6 +75,6 @@ bookmark-manager/
 | Method | Path              | Description                  |
 |--------|-------------------|-------------------------------|
 | GET    | `/`                | HTML page, bookmarks by category |
-| GET    | `/bookmarks`       | Raw JSON list of all bookmarks |
+| GET    | `/bookmarks`       | Raw JSON list of all bookmarks (each includes its `id`) |
 | POST   | `/bookmarks`       | Add a bookmark (form: url, name, category) |
-| DELETE | `/bookmarks/{id}`  | Delete bookmark by index |
+| DELETE | `/bookmarks/{id}`  | Delete bookmark by id |

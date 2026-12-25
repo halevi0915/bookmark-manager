@@ -33,7 +33,7 @@
     <summary class="folder-title">{{ category }}</summary>
     <div class="card-grid">
       {% for item in items %}
-      <a class="card" href="{{ item.url }}" target="_blank" rel="noopener noreferrer">
+      <a class="card" {% if is_safe_url(item.url) %}href="{{ item.url }}"{% endif %} target="_blank" rel="noopener noreferrer">
         <div class="card-body">
           <span class="bookmark-name">{{ item.name }}</span>
           <span class="bookmark-url">{{ item.url }}</span>
