@@ -17,13 +17,13 @@
 }
 
 :root {
-  /* Original bookmark-manager palette: dark, blue-accented, single theme. */
+  /* Original bookmark-manager palette: dark, hacker-green-accented, single theme. */
   --bg: #121212;
   --surface: #1c1c1c;
   --surface-2: #232323;
   --text: #e0e0e0;
   --muted: #888;
-  --accent: #4f9eff;
+  --accent: #39d98a;
   --danger: #ff5c5c;
   --border: #2a2a2a;
   --radius: 6px;

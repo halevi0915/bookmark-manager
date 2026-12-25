@@ -38,7 +38,6 @@ def default_state() -> dict:
             ],
             "cards": [],
         },
-        "scratchpad": "",
         "settings": {},
     }
 
@@ -56,8 +55,12 @@ def load_state() -> dict:
         with DATA_FILE.open("r", encoding="utf-8") as f:
             stored = json.load(f)
         if isinstance(stored, dict):
-            for key, value in stored.items():
-                state[key] = value
+            # Only copy keys that exist in the current schema so retired keys
+            # from older state files are dropped gracefully instead of being
+            # carried forward and re-saved.
+            for key in state:
+                if key in stored:
+                    state[key] = stored[key]
     return state
 
 
@@ -234,28 +237,6 @@ async def api_put_board(request: Request):
 
 
 # ---------------------------------------------------------------------------
-# Scratchpad JSON API
-# ---------------------------------------------------------------------------
-
-
-@app.get("/api/scratchpad")
-def api_get_scratchpad():
-    return {"text": load_state().get("scratchpad", "")}
-
-
-@app.put("/api/scratchpad")
-async def api_put_scratchpad(request: Request):
-    body = await request.json()
-    if not isinstance(body, dict):
-        raise HTTPException(status_code=400, detail="Invalid scratchpad body")
-    text = body.get("text", "")
-    state = load_state()
-    state["scratchpad"] = text
-    save_state(state)
-    return {"text": text}
-
-
-# ---------------------------------------------------------------------------
 # Server info JSON API (read-only host metrics via psutil; no shell execution)
 # ---------------------------------------------------------------------------
 
@@ -263,7 +244,7 @@ async def api_put_scratchpad(request: Request):
 @app.get("/api/server-info")
 def api_server_info():
     vmem = psutil.virtual_memory()
-    disk = psutil.disk_usage("/")
+    swap = psutil.swap_memory()
     boot_time = psutil.boot_time()
     uptime_seconds = max(0, int(time.time() - boot_time))
 
@@ -273,10 +254,81 @@ def api_server_info():
     except (OSError, AttributeError):
         load_average = None
 
+    # CPU frequency is unavailable on some platforms/containers.
+    try:
+        freq = psutil.cpu_freq()
+        freq_mhz = float(freq.current) if freq and freq.current else None
+    except (OSError, AttributeError, NotImplementedError):
+        freq_mhz = None
+
+    # Per-partition disk usage over real partitions only; skip any that raise.
+    disks = []
+    for part in psutil.disk_partitions(all=False):
+        try:
+            usage = psutil.disk_usage(part.mountpoint)
+        except (PermissionError, OSError):
+            continue
+        disks.append(
+            {
+                "device": part.device,
+                "mountpoint": part.mountpoint,
+                "fstype": part.fstype,
+                "total": int(usage.total),
+                "used": int(usage.used),
+                "free": int(usage.free),
+                "percent": usage.percent,
+            }
+        )
+
+    try:
+        dio = psutil.disk_io_counters()
+        disk_io = (
+            {
+                "read_bytes": int(dio.read_bytes),
+                "write_bytes": int(dio.write_bytes),
+                "read_count": int(dio.read_count),
+                "write_count": int(dio.write_count),
+            }
+            if dio
+            else None
+        )
+    except (OSError, AttributeError):
+        disk_io = None
+
+    try:
+        nio = psutil.net_io_counters()
+        net_io = (
+            {
+                "bytes_sent": int(nio.bytes_sent),
+                "bytes_recv": int(nio.bytes_recv),
+                "packets_sent": int(nio.packets_sent),
+                "packets_recv": int(nio.packets_recv),
+            }
+            if nio
+            else None
+        )
+    except (OSError, AttributeError):
+        net_io = None
+
+    # Interface -> list of {family, address}. Best-effort; never fatal.
+    net_addrs = {}
+    try:
+        for iface, addrs in psutil.net_if_addrs().items():
+            entries = []
+            for addr in addrs:
+                family = getattr(addr.family, "name", str(addr.family))
+                entries.append({"family": family, "address": addr.address})
+            net_addrs[iface] = entries
+    except (OSError, AttributeError):
+        net_addrs = {}
+
     return {
         "cpu": {
             "percent": psutil.cpu_percent(interval=0.1),
-            "count": psutil.cpu_count(),
+            "per_core": psutil.cpu_percent(percpu=True),
+            "count_logical": psutil.cpu_count(),
+            "count_physical": psutil.cpu_count(logical=False),
+            "freq_mhz": freq_mhz,
             "load_average": load_average,
         },
         "memory": {
@@ -284,15 +336,20 @@ def api_server_info():
             "used": int(vmem.used),
             "available": int(vmem.available),
             "percent": vmem.percent,
+            "swap": {
+                "total": int(swap.total),
+                "used": int(swap.used),
+                "percent": swap.percent,
+            },
         },
-        "disk": {
-            "total": int(disk.total),
-            "used": int(disk.used),
-            "free": int(disk.free),
-            "percent": disk.percent,
-        },
+        "disks": disks,
+        "disk_io": disk_io,
+        "net_io": net_io,
+        "net_addrs": net_addrs,
         "boot_time": int(boot_time),
         "uptime_seconds": uptime_seconds,
+        "load_average": load_average,
+        "processes": len(psutil.pids()),
         "hostname": platform.node(),
         "platform": platform.platform(),
     }
@@ -345,10 +402,13 @@ async def api_import(request: Request):
     if not isinstance(imported, dict):
         raise HTTPException(status_code=400, detail="Invalid JSON")
 
-    # Merge over defaults so partial/old files still import cleanly.
+    # Merge over defaults so partial/old files still import cleanly. Only
+    # accept keys present in the current schema so retired keys from older
+    # files are dropped instead of being persisted.
     state = default_state()
-    for key, value in imported.items():
-        state[key] = value
+    for key in state:
+        if key in imported:
+            state[key] = imported[key]
     save_state(state)
     return state
 
