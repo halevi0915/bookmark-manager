@@ -7,21 +7,24 @@ home server and be reached from your laptop over Tailscale.
 
 ## Features
 
-Tabs: **Welcome**, **Bookmarks**, **Board**, **Server**, **Data**.
+Tabs: **Welcome**, **Bookmarks**, **Board**, **Server**, **Settings**.
 
-- **Big monospace clock and date** on the Welcome tab, with ASCII art.
-- **Jira-style todo board**: editable column count and column renaming,
-  drag-and-drop cards between columns (native HTML5 drag and drop, no library),
-  and click-to-expand card descriptions.
-- **Autosaving scratchpad**: free-text notes that persist as you type.
-- **Bookmarks quick-launch grid**: a single merged grid of links. It accepts
-  ANY url verbatim with no friction and no scheme restrictions (`https://`,
+- **Welcome**: a big monospace clock and date, plus preview cards linking to the
+  other tabs. An optional boot animation (off by default) plays on load and can
+  be skipped.
+- **Bookmarks**: a full-width, category-grouped list of links. It accepts ANY
+  url verbatim with no friction and no scheme restrictions (`https://`,
   `magnet:`, `custom://`, and so on).
-- **Server info** on the Server tab via `psutil`, reporting REAL HOST stats
-  (CPU, memory, disk, uptime) when the app runs directly on the host. These are
-  read-only metrics; there is no shell or command execution.
-- **Skippable boot animation**: a short (~400ms) intro you can skip.
-- **Export / import** of all state from the Data tab.
+- **Board**: a Jira-like kanban. Columns can be added, renamed, and removed;
+  cards carry a description you can open for detail. Cards move between columns
+  with native HTML5 drag and drop (no library) and the board autosaves.
+- **Server**: a dense live host dashboard via `psutil` reporting REAL HOST stats
+  (per-core CPU, memory and swap, all disks, network I/O, load average, uptime,
+  hostname and platform) when the app runs directly on the host. A refresh ring
+  with a countdown auto-refreshes about once a second. These are read-only
+  metrics; there is no shell or command execution.
+- **Settings**: export / import of all state, plus a few real, applied controls:
+  accent color, server refresh interval, and the boot-animation toggle.
 
 Not included, by design:
 
@@ -53,17 +56,18 @@ Schema shape:
       { "id": "card1", "columnId": "col-todo", "name": "A task", "description": "Details here" }
     ]
   },
-  "scratchpad": "free text notes",
-  "settings": {}
+  "settings": { "accent": "#39d98a", "serverRefreshMs": 1000, "bootAnimation": false }
 }
 ```
 
-- `bookmarks` — the quick-launch grid entries.
+- `bookmarks` — the bookmark entries (id, url, name, category).
 - `board` — `columns` (id + name) and `cards` (id, owning `columnId`, name,
   description). A card whose column no longer exists is reassigned to the first
   column rather than dropped.
-- `scratchpad` — the notes text.
-- `settings` — reserved for future use.
+- `settings` — UI preferences applied client-side: `accent` (hex accent color,
+  default `#39d98a`), `serverRefreshMs` (Server-tab refresh interval in
+  milliseconds, default `1000`), and `bootAnimation` (whether the boot
+  animation plays on load, default `false`).
 
 Export (`GET /api/export`) downloads this state as `dashboard-state.json`.
 Import (`POST /api/import`) accepts the same JSON (multipart upload or raw body)
@@ -185,8 +189,8 @@ bookmark-manager/
 | DELETE | `/api/bookmarks/{id}`    | Delete a bookmark by id                            |
 | GET    | `/api/board`             | Get the board (columns + cards)                    |
 | PUT    | `/api/board`             | Replace the board (columns + cards)                |
-| GET    | `/api/scratchpad`        | Get the scratchpad text                            |
-| PUT    | `/api/scratchpad`        | Save the scratchpad text                           |
 | GET    | `/api/server-info`       | Read-only host metrics via psutil (no shell)       |
+| GET    | `/api/settings`          | Get UI settings (accent, refresh, boot animation)  |
+| PUT    | `/api/settings`          | Save UI settings (known keys merged)               |
 | GET    | `/api/export`            | Download all state as `dashboard-state.json`       |
 | POST   | `/api/import`            | Import all state (multipart upload or raw JSON)    |
