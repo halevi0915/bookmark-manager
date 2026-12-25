@@ -20,6 +20,124 @@ DATA_FILE = Path(os.environ.get("DATA_FILE", "data/state.json"))
 HOST = os.environ.get("APP_HOST", "127.0.0.1")
 PORT = int(os.environ.get("APP_PORT", "8000"))
 
+# When this container bind-mounts the host procfs (e.g. host /proc at
+# /host/proc) and HOST_PROC points psutil at it, psutil reads the host's
+# CPU / memory / load / process tables instead of the container's. Done at
+# import time, best-effort: a bad value must never crash the import, and an
+# unset/empty HOST_PROC leaves psutil on its default (local dev / sandbox /
+# host-run behaviour is unchanged).
+HOST_PROC = os.environ.get("HOST_PROC")
+if HOST_PROC:
+    try:
+        # Only redirect if the path actually looks like a procfs, so a bad
+        # value cannot leave psutil pointed at a missing directory (which would
+        # make every read in this module fail). Falls back to the default.
+        if os.path.isdir(HOST_PROC):
+            psutil.PROCFS_PATH = HOST_PROC
+    except (AttributeError, OSError, ValueError):
+        pass
+
+# When set, disk usage is measured against the host root mounted inside the
+# container (e.g. host / at /host/root). '/' maps to HOST_ROOT, '/home' to
+# HOST_ROOT/home, and reported mountpoints are mapped back to the real host
+# path. Unset => measure the container/host's own filesystem as before.
+HOST_ROOT = os.environ.get("HOST_ROOT") or None
+
+# Physical-filesystem policy. We use a DENYLIST of virtual/pseudo fstypes
+# rather than an allowlist of real ones: a denylist reliably yields "the
+# physical disks in the machine" across distros and kernels without having to
+# enumerate every possible real fstype (ext*, xfs, btrfs, zfs, f2fs, vfat,
+# exfat, ntfs, apfs, ...), which drifts over time. Anything not in the denylist
+# (and not a non-disk fuse.* type) is treated as a real disk.
+_VIRTUAL_FSTYPES = frozenset(
+    {
+        "overlay",
+        "overlay2",
+        "tmpfs",
+        "devtmpfs",
+        "squashfs",
+        "aufs",
+        "proc",
+        "sysfs",
+        "cgroup",
+        "cgroup2",
+        "devpts",
+        "mqueue",
+        "ramfs",
+        "nsfs",
+        "tracefs",
+        "debugfs",
+        "autofs",
+        "fusectl",
+        "securityfs",
+        "pstore",
+        "bpf",
+        "configfs",
+        "hugetlbfs",
+        "binfmt_misc",
+    }
+)
+
+
+def _is_physical_fs(fstype: str) -> bool:
+    """Return True if fstype looks like a real on-disk filesystem.
+
+    Excludes the virtual/pseudo fstypes in the denylist and drops fuse.*
+    helper mounts (e.g. fuse.portal, fuse.gvfsd) which are not physical disks.
+    An empty/unknown fstype is treated as non-physical.
+    """
+    if not fstype:
+        return False
+    ft = fstype.lower()
+    if ft in _VIRTUAL_FSTYPES:
+        return False
+    if ft.startswith("fuse."):
+        return False
+    return True
+
+
+def _parse_mounts_file(path: str):
+    """Best-effort parse of a /proc/mounts-style file.
+
+    Returns a list of (device, mountpoint, fstype) tuples. Fields 2 and 4 use
+    octal escapes for spaces (\\040) etc.; decode them. Never raises.
+    """
+    entries = []
+    try:
+        with open(path, "r", encoding="utf-8", errors="replace") as fh:
+            for line in fh:
+                parts = line.split()
+                if len(parts) < 3:
+                    continue
+                device = _unescape_mount_field(parts[0])
+                mountpoint = _unescape_mount_field(parts[1])
+                fstype = parts[2]
+                entries.append((device, mountpoint, fstype))
+    except OSError:
+        return []
+    return entries
+
+
+def _unescape_mount_field(field: str) -> str:
+    """Decode the octal escapes used in /proc/mounts fields (space, tab...)."""
+    if "\\" not in field:
+        return field
+    out = []
+    i = 0
+    n = len(field)
+    while i < n:
+        ch = field[i]
+        if ch == "\\" and i + 3 < n and field[i + 1 : i + 4].isdigit():
+            try:
+                out.append(chr(int(field[i + 1 : i + 4], 8)))
+                i += 4
+                continue
+            except ValueError:
+                pass
+        out.append(ch)
+        i += 1
+    return "".join(out)
+
 app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
 
@@ -254,6 +372,12 @@ def api_server_info():
     except (OSError, AttributeError):
         load_average = None
 
+    # Process count. With HOST_PROC set this counts host processes. Best-effort.
+    try:
+        process_count = len(psutil.pids())
+    except (OSError, AttributeError):
+        process_count = None
+
     # CPU frequency is unavailable on some platforms/containers.
     try:
         freq = psutil.cpu_freq()
@@ -261,22 +385,72 @@ def api_server_info():
     except (OSError, AttributeError, NotImplementedError):
         freq_mhz = None
 
-    # Per-partition disk usage over real partitions only; skip any that raise.
+    # Physical disks only. The list is filtered to real on-disk filesystems
+    # (see _is_physical_fs) so the panel is never flooded with overlay/tmpfs
+    # and other virtual mounts. When HOST_ROOT is set, usage is measured
+    # against the host root mounted inside the container and the reported
+    # mountpoint is mapped back to the real host path.
     disks = []
-    for part in psutil.disk_partitions(all=False):
+    seen = set()  # (device, real_mountpoint) for dedup
+
+    # Enumerate candidate partitions. With HOST_PROC set, psutil.disk_partitions
+    # already reflects the host mounts; fall back to parsing the host mounts
+    # file when psutil returns nothing (e.g. procfs quirks inside a container).
+    partitions = []
+    try:
+        for part in psutil.disk_partitions(all=False):
+            partitions.append((part.device, part.mountpoint, part.fstype))
+    except (OSError, AttributeError):
+        partitions = []
+
+    if HOST_ROOT and not partitions:
+        for candidate in (HOST_PROC, HOST_ROOT):
+            if not candidate:
+                continue
+            mounts_path = (
+                os.path.join(candidate, "mounts")
+                if candidate == HOST_PROC
+                else os.path.join(candidate, "proc", "mounts")
+            )
+            partitions = _parse_mounts_file(mounts_path)
+            if partitions:
+                break
+
+    for device, mountpoint, fstype in partitions:
+        if not _is_physical_fs(fstype):
+            continue
+
+        if HOST_ROOT:
+            # Measure against the host-root-prefixed path: '/' -> HOST_ROOT,
+            # '/home' -> HOST_ROOT/home. Report the real host mountpoint.
+            usage_path = os.path.join(HOST_ROOT, mountpoint.lstrip("/"))
+            real_mountpoint = mountpoint
+            if mountpoint.startswith(HOST_ROOT):
+                stripped = mountpoint[len(HOST_ROOT):]
+                real_mountpoint = "/" + stripped.lstrip("/") if stripped else "/"
+        else:
+            usage_path = mountpoint
+            real_mountpoint = mountpoint
+
         try:
-            usage = psutil.disk_usage(part.mountpoint)
+            usage = psutil.disk_usage(usage_path)
         except (PermissionError, OSError):
             continue
+
+        key = (device, real_mountpoint)
+        if key in seen:
+            continue
+        seen.add(key)
+
         disks.append(
             {
-                "device": part.device,
-                "mountpoint": part.mountpoint,
-                "fstype": part.fstype,
+                "device": device,
+                "mountpoint": real_mountpoint,
+                "fstype": fstype,
                 "total": int(usage.total),
                 "used": int(usage.used),
                 "free": int(usage.free),
-                "percent": usage.percent,
+                "percent": float(usage.percent),
             }
         )
 
@@ -349,7 +523,7 @@ def api_server_info():
         "boot_time": int(boot_time),
         "uptime_seconds": uptime_seconds,
         "load_average": load_average,
-        "processes": len(psutil.pids()),
+        "processes": process_count,
         "hostname": platform.node(),
         "platform": platform.platform(),
     }
