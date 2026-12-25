@@ -176,66 +176,114 @@ function renderCategories() {
   cats.forEach((c) => list.appendChild(el("option", { value: c })));
 }
 
-function bookmarkTile(bm) {
+function bookmarkCard(bm) {
   // Anchor href is the verbatim stored url (no sanitizing/rewriting).
-  const link = el("a", { class: "bm-link", href: bm.url, rel: "noopener noreferrer" }, [
-    el("span", { class: "bm-name", text: bm.name || bm.url }),
-    el("span", { class: "bm-url", text: bm.url }),
-  ]);
-  if (bm.category) link.appendChild(el("span", { class: "bm-cat", text: bm.category }));
+  const delBtn = el("button", {
+    class: "delete-btn",
+    type: "button",
+    title: "Delete",
+    text: "\u2715",
+  });
+  const editBtn = el("button", {
+    class: "edit-btn",
+    type: "button",
+    title: "Edit",
+    text: "\u270e",
+  });
 
-  const editBtn = el("button", { class: "icon-btn", type: "button", text: "edit" });
-  const delBtn = el("button", { class: "icon-btn", type: "button", text: "del" });
-  const tile = el("div", { class: "bm-tile" }, [
-    link,
-    el("div", { class: "bm-actions" }, [editBtn, delBtn]),
+  const card = el("a", {
+    class: "card",
+    href: bm.url,
+    target: "_blank",
+    rel: "noopener noreferrer",
+  }, [
+    el("div", { class: "card-body" }, [
+      el("span", { class: "bookmark-name", text: bm.name || bm.url }),
+      el("span", { class: "bookmark-url", text: bm.url }),
+    ]),
+    el("div", { class: "card-actions" }, [editBtn, delBtn]),
   ]);
 
-  delBtn.addEventListener("click", async () => {
+  delBtn.addEventListener("click", async (e) => {
+    // Keep the card's link from navigating when acting on the controls.
+    e.preventDefault();
+    e.stopPropagation();
     try {
       await api(`/api/bookmarks/${encodeURIComponent(bm.id)}`, { method: "DELETE" });
       await loadBookmarks();
-    } catch (e) { console.error(e); }
+    } catch (err) { console.error(err); }
   });
 
-  editBtn.addEventListener("click", () => {
-    const urlIn = el("input", { type: "text", value: bm.url, placeholder: "url" });
-    const nameIn = el("input", { type: "text", value: bm.name, placeholder: "name" });
-    const catIn = el("input", { type: "text", value: bm.category || "", placeholder: "category" });
-    const saveBtn = el("button", { class: "icon-btn", type: "button", text: "save" });
-    const cancelBtn = el("button", { class: "icon-btn", type: "button", text: "cancel" });
-    const editor = el("div", { class: "bm-edit" }, [
-      urlIn, nameIn, catIn,
-      el("div", { class: "bm-edit-actions" }, [saveBtn, cancelBtn]),
-    ]);
-    tile.textContent = "";
-    tile.appendChild(editor);
-
-    cancelBtn.addEventListener("click", () => renderBookmarks());
-    saveBtn.addEventListener("click", async () => {
-      try {
-        await api(`/api/bookmarks/${encodeURIComponent(bm.id)}`, {
-          method: "PUT",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify({ url: urlIn.value, name: nameIn.value, category: catIn.value }),
-        });
-        await loadBookmarks();
-      } catch (e) { console.error(e); }
-    });
+  editBtn.addEventListener("click", (e) => {
+    e.preventDefault();
+    e.stopPropagation();
+    openBookmarkEditor(card, bm);
   });
 
-  return tile;
+  return card;
+}
+
+function openBookmarkEditor(card, bm) {
+  const urlIn = el("input", { type: "text", value: bm.url, placeholder: "url" });
+  const nameIn = el("input", { type: "text", value: bm.name || "", placeholder: "name" });
+  const catIn = el("input", {
+    type: "text",
+    value: bm.category || "",
+    placeholder: "category",
+  });
+  catIn.setAttribute("list", "bm-categories");
+  const saveBtn = el("button", { class: "icon-btn", type: "button", text: "save" });
+  const cancelBtn = el("button", { class: "icon-btn", type: "button", text: "cancel" });
+  const editor = el("div", { class: "bm-edit" }, [
+    urlIn, nameIn, catIn,
+    el("div", { class: "bm-edit-actions" }, [saveBtn, cancelBtn]),
+  ]);
+  // Swap the anchor card for a non-navigating editor box in place.
+  const box = el("div", { class: "card card--editing" }, [editor]);
+  card.replaceWith(box);
+
+  cancelBtn.addEventListener("click", () => renderBookmarks());
+  saveBtn.addEventListener("click", async () => {
+    try {
+      await api(`/api/bookmarks/${encodeURIComponent(bm.id)}`, {
+        method: "PUT",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ url: urlIn.value, name: nameIn.value, category: catIn.value }),
+      });
+      await loadBookmarks();
+    } catch (err) { console.error(err); }
+  });
+  urlIn.focus();
 }
 
 function renderBookmarks() {
-  const grid = $("#bookmark-grid");
-  if (!grid) return;
-  grid.textContent = "";
+  const root = $("#bookmark-categories");
+  if (!root) return;
+  root.textContent = "";
+
   if (bookmarks.length === 0) {
-    grid.appendChild(el("p", { class: "note", text: "no bookmarks yet" }));
-  } else {
-    bookmarks.forEach((bm) => grid.appendChild(bookmarkTile(bm)));
+    root.appendChild(el("p", { class: "empty", text: "No bookmarks yet." }));
+    renderCategories();
+    return;
   }
+
+  // Group bookmarks by category, preserving first-seen order of categories.
+  const groups = new Map();
+  bookmarks.forEach((bm) => {
+    const cat = bm.category || "uncategorized";
+    if (!groups.has(cat)) groups.set(cat, []);
+    groups.get(cat).push(bm);
+  });
+
+  groups.forEach((items, cat) => {
+    const grid = el("div", { class: "card-grid" }, items.map(bookmarkCard));
+    const folder = el("details", { class: "folder", open: true }, [
+      el("summary", { class: "folder-title", text: cat }),
+      grid,
+    ]);
+    root.appendChild(folder);
+  });
+
   renderCategories();
 }
 
@@ -315,55 +363,159 @@ function cardEl(card) {
   });
   node.addEventListener("dragend", () => node.classList.remove("dragging"));
 
-  // Click to expand/edit the small description inline.
-  node.addEventListener("click", (e) => {
-    if (e.target.tagName === "TEXTAREA") return;
-    if (node.querySelector(".card-desc")) return;
-    const desc = el("textarea", {
-      class: "card-desc",
-      value: card.description || "",
-      placeholder: "description...",
-      spellcheck: false,
-    });
-    desc.addEventListener("click", (ev) => ev.stopPropagation());
-    desc.addEventListener("input", () => {
-      card.description = desc.value;
-      queueBoardSave();
-    });
-    node.appendChild(desc);
-    desc.focus();
+  // Click opens the Jira-like detail view (editable title + description).
+  node.addEventListener("click", () => {
+    if (node.classList.contains("dragging")) return;
+    openCardDetail(card);
   });
 
   return node;
+}
+
+// ---- Card detail view (modal) ----------------------------------------------
+function closeCardDetail() {
+  const existing = $("#card-detail-overlay");
+  if (existing) existing.remove();
+}
+
+function openCardDetail(card) {
+  closeCardDetail();
+
+  const titleIn = el("input", {
+    class: "detail-title",
+    type: "text",
+    value: card.name || "",
+    placeholder: "title",
+  });
+  titleIn.addEventListener("input", () => {
+    card.name = titleIn.value;
+    renderBoard();
+    queueBoardSave();
+  });
+
+  const descIn = el("textarea", {
+    class: "detail-desc",
+    value: card.description || "",
+    placeholder: "description...",
+    spellcheck: false,
+  });
+  descIn.addEventListener("input", () => {
+    card.description = descIn.value;
+    queueBoardSave();
+  });
+
+  const closeBtn = el("button", { class: "detail-close", type: "button", text: "\u2715", title: "Close" });
+  closeBtn.addEventListener("click", closeCardDetail);
+
+  const panel = el("div", { class: "card-detail" }, [
+    el("div", { class: "detail-head" }, [
+      el("span", { class: "detail-label", text: "card" }),
+      closeBtn,
+    ]),
+    titleIn,
+    el("label", { class: "detail-sub", text: "description" }),
+    descIn,
+  ]);
+  panel.addEventListener("click", (e) => e.stopPropagation());
+
+  const overlay = el("div", { id: "card-detail-overlay", class: "detail-overlay" }, [panel]);
+  overlay.addEventListener("click", closeCardDetail);
+  document.addEventListener("keydown", function esc(e) {
+    if (e.key === "Escape") { closeCardDetail(); document.removeEventListener("keydown", esc); }
+  });
+
+  document.body.appendChild(overlay);
+  titleIn.focus();
+}
+
+function startColumnRename(column, nameEl) {
+  const input = el("input", { class: "col-name-input", type: "text", value: column.name });
+  let done = false;
+  const commit = () => {
+    if (done) return;
+    done = true;
+    column.name = input.value;
+    renderBoard();
+    queueBoardSave();
+  };
+  const cancel = () => {
+    if (done) return;
+    done = true;
+    renderBoard();
+  };
+  input.addEventListener("blur", commit);
+  input.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); input.blur(); }
+    if (e.key === "Escape") { e.preventDefault(); cancel(); }
+  });
+  nameEl.replaceWith(input);
+  input.focus();
+  input.select();
 }
 
 function columnEl(column) {
   const cards = board.cards.filter((c) => c.columnId === column.id);
 
   const nameEl = el("div", { class: "col-name", text: column.name, title: "click to rename" });
-  nameEl.addEventListener("click", () => {
-    const input = el("input", { class: "col-name-input", type: "text", value: column.name });
+  nameEl.addEventListener("click", () => startColumnRename(column, nameEl));
+
+  const count = el("span", { class: "col-count", text: String(cards.length) });
+
+  const delCol = el("button", {
+    class: "col-delete",
+    type: "button",
+    title: "delete column",
+    text: "\u2715",
+  });
+  delCol.addEventListener("click", () => {
+    const idx = board.columns.findIndex((c) => c.id === column.id);
+    board.columns.splice(idx, 1);
+    // Reassign this column's cards to the first remaining column (matches the
+    // server's orphan-reassignment), or drop them if no columns remain.
+    const fallback = board.columns[0];
+    if (fallback) {
+      board.cards.forEach((c) => { if (c.columnId === column.id) c.columnId = fallback.id; });
+    } else {
+      board.cards = board.cards.filter((c) => c.columnId !== column.id);
+    }
+    renderBoard();
+    queueBoardSave();
+  });
+
+  const header = el("div", { class: "col-header" }, [
+    nameEl,
+    el("div", { class: "col-header-right" }, [count, delCol]),
+  ]);
+
+  const cardsWrap = el("div", { class: "col-cards" }, cards.map(cardEl));
+
+  const addBtn = el("button", { class: "add-card-btn", type: "button", text: "+ add card" });
+  addBtn.addEventListener("click", () => {
+    const input = el("input", { class: "col-name-input", type: "text", placeholder: "card name" });
+    let done = false;
     const commit = () => {
-      column.name = input.value;
+      if (done) return;
+      done = true;
+      const name = input.value.trim();
+      if (name) {
+        board.cards.push({ id: newId(), columnId: column.id, name, description: "" });
+        queueBoardSave();
+      }
       renderBoard();
-      queueBoardSave();
     };
     input.addEventListener("blur", commit);
     input.addEventListener("keydown", (e) => {
       if (e.key === "Enter") { e.preventDefault(); input.blur(); }
-      if (e.key === "Escape") renderBoard();
+      if (e.key === "Escape") { done = true; renderBoard(); }
     });
-    nameEl.replaceWith(input);
+    addBtn.replaceWith(input);
     input.focus();
-    input.select();
   });
-
-  const cardsWrap = el("div", { class: "col-cards" }, cards.map(cardEl));
 
   const colNode = el("div", {
     class: "board-col",
     dataset: { columnId: column.id },
-  }, [nameEl, cardsWrap]);
+  }, [header, cardsWrap, addBtn]);
 
   // Drop target.
   colNode.addEventListener("dragover", (e) => {
@@ -371,7 +523,10 @@ function columnEl(column) {
     e.dataTransfer.dropEffect = "move";
     colNode.classList.add("drop-target");
   });
-  colNode.addEventListener("dragleave", () => colNode.classList.remove("drop-target"));
+  colNode.addEventListener("dragleave", (e) => {
+    // Only clear when the pointer actually left the column, not a child.
+    if (!colNode.contains(e.relatedTarget)) colNode.classList.remove("drop-target");
+  });
   colNode.addEventListener("drop", (e) => {
     e.preventDefault();
     colNode.classList.remove("drop-target");
@@ -384,28 +539,22 @@ function columnEl(column) {
     }
   });
 
-  const addBtn = el("button", { class: "add-card-btn", type: "button", text: "+ add card" });
-  addBtn.addEventListener("click", () => {
-    const input = el("input", { class: "col-name-input", type: "text", placeholder: "card name" });
-    const commit = () => {
-      const name = input.value.trim();
-      if (name) {
-        board.cards.push({ id: newId(), columnId: column.id, name, description: "" });
-        queueBoardSave();
-      }
-      renderBoard();
-    };
-    input.addEventListener("blur", commit);
-    input.addEventListener("keydown", (e) => {
-      if (e.key === "Enter") { e.preventDefault(); input.blur(); }
-      if (e.key === "Escape") renderBoard();
-    });
-    addBtn.replaceWith(input);
-    input.focus();
-  });
-  colNode.appendChild(addBtn);
-
   return colNode;
+}
+
+function addColumnTile() {
+  const tile = el("button", {
+    class: "add-column-tile",
+    type: "button",
+    text: "+ add column",
+  });
+  tile.addEventListener("click", () => {
+    const n = board.columns.length + 1;
+    board.columns.push({ id: newId(), name: `Column ${n}` });
+    renderBoard();
+    queueBoardSave();
+  });
+  return tile;
 }
 
 function renderBoard() {
@@ -413,6 +562,7 @@ function renderBoard() {
   if (!wrap) return;
   wrap.textContent = "";
   board.columns.forEach((col) => wrap.appendChild(columnEl(col)));
+  wrap.appendChild(addColumnTile());
 }
 
 async function loadBoard() {
@@ -427,26 +577,8 @@ async function loadBoard() {
 }
 
 function initBoard() {
-  const addCol = $("#board-add-col");
-  const delCol = $("#board-del-col");
-  if (addCol) {
-    addCol.addEventListener("click", () => {
-      const n = board.columns.length + 1;
-      board.columns.push({ id: newId(), name: `Column ${n}` });
-      renderBoard();
-      queueBoardSave();
-    });
-  }
-  if (delCol) {
-    delCol.addEventListener("click", () => {
-      if (board.columns.length === 0) return;
-      const removed = board.columns.pop();
-      // Drop cards that belonged to the removed column.
-      board.cards = board.cards.filter((c) => c.columnId !== removed.id);
-      renderBoard();
-      queueBoardSave();
-    });
-  }
+  // Columns are managed per-column (rename/delete) plus a trailing add-column
+  // tile rendered by renderBoard(); there are no global +/- controls.
   loadBoard();
 }
 

@@ -48,23 +48,21 @@
   </section>
 
   <!-- ============ BOOKMARKS ============ -->
-  <section class="panel" data-panel="bookmarks" hidden>
+  <section class="panel panel--wide" data-panel="bookmarks" hidden>
     <form id="bookmark-form" class="add-form" autocomplete="off">
-      <input id="bm-url" type="text" placeholder="url (any scheme)" required>
+      <input id="bm-url" type="text" placeholder="url" required>
       <input id="bm-name" type="text" placeholder="name" required>
       <input id="bm-category" type="text" placeholder="category" list="bm-categories">
       <datalist id="bm-categories"></datalist>
       <button type="submit">add</button>
     </form>
-    <div id="bookmark-grid" class="bm-grid"></div>
+    <div id="bookmark-categories" class="bookmark-categories"></div>
   </section>
 
   <!-- ============ BOARD ============ -->
-  <section class="panel" data-panel="board" hidden>
+  <section class="panel panel--wide" data-panel="board" hidden>
     <div class="board-controls">
-      <span class="board-label">columns</span>
-      <button id="board-add-col" type="button" title="add column">+</button>
-      <button id="board-del-col" type="button" title="remove last column">&minus;</button>
+      <span class="board-label">board</span>
       <span id="board-status" class="status"></span>
     </div>
     <div id="board" class="board"></div>
