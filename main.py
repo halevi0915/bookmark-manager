@@ -5,7 +5,6 @@ import threading
 import time
 import uuid
 from pathlib import Path
-from urllib.parse import urlparse
 
 import psutil
 from fastapi import FastAPI, Request, Form, HTTPException
@@ -20,8 +19,6 @@ DATA_FILE = Path(os.environ.get("DATA_FILE", "data/state.json"))
 
 HOST = os.environ.get("APP_HOST", "127.0.0.1")
 PORT = int(os.environ.get("APP_PORT", "8000"))
-
-ALLOWED_SCHEMES = {"http", "https"}
 
 app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
