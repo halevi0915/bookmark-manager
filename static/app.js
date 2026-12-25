@@ -30,6 +30,30 @@ function debounce(fn, ms) {
   };
 }
 
+// ===========================================================================
+// Global connectivity state (single source of truth)
+// ===========================================================================
+// One shared state reflecting whether the server is reachable, written ONLY by
+// the Server tab's existing /api/server-info poll (no separate heartbeat). The
+// Welcome indicator and the Settings export gating subscribe and update on
+// transitions. "unknown" is the honest starting value: because only the Server
+// tab polls, we genuinely do not know connectivity until that poll first runs.
+let connState = "unknown"; // "unknown" | "online" | "offline"
+const connListeners = []; // fn(state) called only when the state transitions
+
+function onConnState(fn) {
+  connListeners.push(fn);
+  fn(connState); // prime the subscriber with the current value
+}
+
+function setConnState(next) {
+  if (next === connState) return; // only touch the DOM on real transitions
+  connState = next;
+  connListeners.forEach((fn) => {
+    try { fn(connState); } catch (e) { console.error(e); }
+  });
+}
+
 async function api(path, options) {
   const res = await fetch(path, options);
   if (!res.ok) throw new Error(`${path} -> ${res.status}`);
@@ -110,19 +134,15 @@ function initTabs() {
 }
 
 // ===========================================================================
-// Welcome: large centered clock, date, and time-of-day greeting
+// Welcome: large centered clock, date, and connectivity indicator
 // ===========================================================================
-function greetingFor(hour) {
-  if (hour < 5) return "good night";
-  if (hour < 12) return "good morning";
-  if (hour < 18) return "good afternoon";
-  return "good evening";
-}
-
+// The clock/date are purely client-side and always render. The former
+// time-of-day greeting is replaced by an indicator driven by the shared
+// connState: a dot + terse label (online / offline / connecting),
+// updated only on connectivity transitions via onConnState (never polled here).
 function initClock() {
   const clock = $("#clock");
   const dateEl = $("#date");
-  const greetEl = $("#greeting");
   if (!clock) return;
   const pad = (n) => String(n).padStart(2, "0");
   const tick = () => {
@@ -133,10 +153,31 @@ function initClock() {
         weekday: "long", year: "numeric", month: "long", day: "numeric",
       });
     }
-    if (greetEl) greetEl.textContent = greetingFor(now.getHours());
   };
   tick();
   setInterval(tick, 1000);
+}
+
+// Connectivity indicator on the Welcome tab. Built ONCE (dot + label elements),
+// then updated in place only when connState transitions. Text is set via
+// textContent and the dot is a styled element (no innerHTML). The three states
+// map to CSS modifier classes on the container (online/offline/unknown).
+function initConnIndicator() {
+  const host = $("#greeting");
+  if (!host) return;
+  host.textContent = "";
+  host.classList.add("conn");
+  const dot = el("span", { class: "conn-dot", "aria-hidden": "true" });
+  const label = el("span", { class: "conn-label", text: "" });
+  host.appendChild(dot);
+  host.appendChild(label);
+
+  const copy = { online: "online", offline: "offline", unknown: "connecting\u2026" };
+  onConnState((state) => {
+    host.classList.remove("conn--online", "conn--offline", "conn--unknown");
+    host.classList.add(`conn--${state}`);
+    label.textContent = copy[state] || copy.unknown;
+  });
 }
 
 // ===========================================================================
@@ -1296,6 +1337,10 @@ async function fetchServerInfo() {
 // its running animation in place) when already offline, so repeated failures do
 // not thrash the DOM.
 function showServerOffline(root) {
+  // Publish the shared offline state regardless of the current view (setConnState
+  // is a no-op when unchanged, so this does not thrash). The serverView guard
+  // below still prevents rebuilding the offline screen itself.
+  setConnState("offline");
   if (serverView === "offline") return;
   buildOfflineScreen(root);
   serverEls = null; // force a fresh dashboard scaffold on the next reconnect
@@ -1314,6 +1359,9 @@ async function refreshServerInfo() {
     showServerOffline(root);
     return;
   }
+
+  // Successful poll -> publish the shared online state (no-op when unchanged).
+  setConnState("online");
 
   // Reconnected (or first successful poll). Rebuild the live dashboard scaffold
   // exactly once on the offline->online transition, then fall through to the
@@ -1600,8 +1648,24 @@ function initSettings() {
   }
 
   // --- Export / import ---
+  // Export is gated on the shared connectivity state: only a confirmed
+  // "offline" disables it (unknown/online both allow it). Because an <a> can't
+  // be truly disabled, we intercept clicks and toggle a greyed class; a small
+  // status span mirrors the state.
   const exportLink = $("#export-link");
-  if (exportLink) exportLink.href = "/api/export";
+  const exportStatus = $("#export-status");
+  if (exportLink) {
+    exportLink.href = "/api/export";
+    exportLink.addEventListener("click", (e) => {
+      if (connState === "offline") e.preventDefault();
+    });
+    onConnState((state) => {
+      const offline = state === "offline";
+      exportLink.classList.toggle("is-disabled", offline);
+      exportLink.setAttribute("aria-disabled", offline ? "true" : "false");
+      if (exportStatus) exportStatus.textContent = offline ? "offline" : "";
+    });
+  }
 
   const fileInput = $("#import-file");
   const status = $("#import-status");
@@ -1650,6 +1714,7 @@ async function init() {
   runBoot(!!s.bootAnimation); // overlay only; never blocks the calls below
   initTabs();
   initClock();
+  initConnIndicator();
   initWelcome();
   initBookmarks();
   initBoard();

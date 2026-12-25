@@ -213,14 +213,40 @@ a { color: var(--accent); }
   margin-top: 0.6rem;
 }
 .greeting {
-  color: var(--accent);
   font-size: 0.95rem;
   margin-top: 0.35rem;
   text-transform: lowercase;
   letter-spacing: 0.04em;
-  /* Already accent-coloured; a subtle glow ties it to the clock above. */
-  text-shadow: var(--neon-glow-soft);
 }
+
+/* Connectivity indicator (replaces the greeting). A dot + terse label whose
+   tone reflects the shared connState: neon green online, muted-accent offline
+   (matching the Server OFFLINE screen), quiet grey while unknown. */
+.conn {
+  display: inline-flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.conn-dot {
+  width: 0.55rem;
+  height: 0.55rem;
+  border-radius: 50%;
+  background: var(--muted);
+  flex: 0 0 auto;
+}
+.conn--online .conn-label { color: var(--accent); text-shadow: var(--neon-glow-soft); }
+.conn--online .conn-dot {
+  background: var(--accent);
+  box-shadow: var(--neon-glow-soft);
+}
+.conn--offline .conn-label,
+.conn--offline .conn-dot {
+  color: color-mix(in srgb, var(--accent) 55%, var(--muted));
+}
+.conn--offline .conn-dot { background: color-mix(in srgb, var(--accent) 55%, var(--muted)); }
+.conn--unknown .conn-label,
+.conn--unknown .conn-dot { color: var(--muted); }
+.conn--unknown .conn-dot { background: var(--muted); }
 
 /* preview cards grid */
 .preview-grid {
@@ -369,6 +395,15 @@ button.btn:hover,
 .add-form button:hover,
 .board-controls button:hover,
 .data-block .btn:hover { opacity: 0.9; }
+
+/* Export gated off while the server is confirmed offline: greyed and inert. */
+.btn.is-disabled {
+  background: var(--muted);
+  color: #111;
+  opacity: 0.5;
+  cursor: not-allowed;
+  pointer-events: none;
+}
 
 /* ---------- bookmarks (original bookmark-manager look) ---------- */
 .add-form {
