@@ -356,6 +356,39 @@ def api_server_info():
 
 
 # ---------------------------------------------------------------------------
+# Settings JSON API (small key/value bag persisted under state['settings'])
+# ---------------------------------------------------------------------------
+
+# Only these keys are accepted/returned. Each maps to a real, applied control
+# in the UI; no fake toggles. accent: hex string, serverRefreshMs: number,
+# bootAnimation: bool (default off => boot animation skipped by default).
+_SETTINGS_KEYS = ("accent", "serverRefreshMs", "bootAnimation")
+
+
+@app.get("/api/settings")
+def api_get_settings():
+    return load_state().get("settings", {})
+
+
+@app.put("/api/settings")
+async def api_put_settings(request: Request):
+    body = await request.json()
+    if not isinstance(body, dict):
+        raise HTTPException(status_code=400, detail="Invalid settings body")
+    state = load_state()
+    settings = state.get("settings")
+    if not isinstance(settings, dict):
+        settings = {}
+    # Merge only known keys over whatever is already stored.
+    for key in _SETTINGS_KEYS:
+        if key in body:
+            settings[key] = body[key]
+    state["settings"] = settings
+    save_state(state)
+    return settings
+
+
+# ---------------------------------------------------------------------------
 # Export / Import JSON API
 # ---------------------------------------------------------------------------
 

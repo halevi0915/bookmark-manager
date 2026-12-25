@@ -10,11 +10,18 @@
 </head>
 <body>
 
-<!-- Boot animation overlay (skippable). Revealed/dismissed by app.js. -->
+<!-- Boot animation overlay: centered ring loader around the logo.
+     Skippable (click / key / skip button); dismissed by app.js. -->
 <div id="boot-overlay" role="status" aria-label="booting">
-  <pre id="boot-text"></pre>
+  <div class="boot-stage">
+    <span class="boot-ring" aria-hidden="true"></span>
+    <span class="boot-logo">dash</span>
+  </div>
   <button id="boot-skip" type="button">skip &gt;</button>
 </div>
+
+<!-- Persistent corner mark; parked top-right after boot. -->
+<div id="logo-mark" class="logo-mark" aria-hidden="true">dash</div>
 
 <header class="topbar">
   <nav class="tabs" role="tablist" aria-label="dashboard sections">
@@ -22,7 +29,7 @@
     <button class="tab" role="tab" data-tab="bookmarks" aria-selected="false">Bookmarks</button>
     <button class="tab" role="tab" data-tab="board" aria-selected="false">Board</button>
     <button class="tab" role="tab" data-tab="server" aria-selected="false">Server</button>
-    <button class="tab" role="tab" data-tab="data" aria-selected="false">Data</button>
+    <button class="tab" role="tab" data-tab="settings" aria-selected="false">Settings</button>
   </nav>
 </header>
 
@@ -30,21 +37,12 @@
 
   <!-- ============ WELCOME ============ -->
   <section class="panel" data-panel="welcome">
-    <div class="welcome-top">
-      <pre class="ascii-banner" aria-hidden="true"></pre>
-      <div class="clockblock">
-        <div id="clock" class="clock">--:--:--</div>
-        <div id="date" class="date">----</div>
-      </div>
+    <div class="clockblock">
+      <div id="clock" class="clock">--:--:--</div>
+      <div id="date" class="date">----</div>
+      <div id="greeting" class="greeting"></div>
     </div>
-
-    <div class="scratch-area">
-      <div class="scratch-head">
-        <label for="scratchpad">scratchpad</label>
-        <span id="scratch-status" class="status"></span>
-      </div>
-      <textarea id="scratchpad" placeholder="notes autosave as you type..." spellcheck="false"></textarea>
-    </div>
+    <div id="welcome-previews" class="preview-grid"></div>
   </section>
 
   <!-- ============ BOOKMARKS ============ -->
@@ -73,8 +71,35 @@
     <div id="server-info" class="server-dash"></div>
   </section>
 
-  <!-- ============ DATA ============ -->
-  <section class="panel" data-panel="data" hidden>
+  <!-- ============ SETTINGS ============ -->
+  <section class="panel" data-panel="settings" hidden>
+    <div class="data-block">
+      <h2>appearance</h2>
+      <p class="note">Accent color used across the dashboard. Applies live and is saved.</p>
+      <label class="setting-row" for="accent-picker">
+        <span class="setting-label">accent color</span>
+        <input id="accent-picker" type="color" value="#39d98a">
+      </label>
+    </div>
+    <div class="data-block">
+      <h2>server</h2>
+      <p class="note">How often the Server tab refreshes its live metrics.</p>
+      <label class="setting-row" for="refresh-interval">
+        <span class="setting-label">refresh interval</span>
+        <span class="setting-field">
+          <input id="refresh-interval" type="number" min="100" step="100" value="1000">
+          <span class="setting-unit">ms</span>
+        </span>
+      </label>
+    </div>
+    <div class="data-block">
+      <h2>startup</h2>
+      <p class="note">Play the short boot animation on load. Off skips straight to the dashboard.</p>
+      <label class="setting-row" for="boot-toggle">
+        <span class="setting-label">boot animation</span>
+        <input id="boot-toggle" type="checkbox">
+      </label>
+    </div>
     <div class="data-block">
       <h2>export</h2>
       <p class="note">Download the full dashboard state as JSON.</p>

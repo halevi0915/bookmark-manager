@@ -1,6 +1,6 @@
 /* Self-hosted monospace webfont (JetBrains Mono, SIL OFL 1.1).
-   Reserved for genuine "code/terminal" surfaces only: the boot type-out,
-   the ASCII banner, and the big clock. General UI uses the system sans stack. */
+   Reserved for genuine "code/terminal" surfaces: the big clock, the corner
+   logo mark, and the server metrics. General UI uses the system sans stack. */
 @font-face {
   font-family: "DashMono";
   src: url("/static/fonts/jetbrains-mono-400.woff2") format("woff2");
@@ -47,7 +47,7 @@ body {
 
 a { color: var(--accent); }
 
-/* ---------- boot overlay (terminal surface -> monospace) ---------- */
+/* ---------- boot overlay (SteamOS-like centered ring + logo) ---------- */
 #boot-overlay {
   position: fixed;
   inset: 0;
@@ -55,18 +55,42 @@ a { color: var(--accent); }
   background: var(--bg);
   display: flex;
   flex-direction: column;
-  align-items: flex-start;
+  align-items: center;
   justify-content: center;
   padding: 2rem;
   cursor: pointer;
+  opacity: 1;
+  transition: opacity 0.35s ease;
 }
-#boot-overlay.hidden { display: none; }
-#boot-text {
-  color: var(--accent);
+#boot-overlay.hidden {
+  opacity: 0;
+  pointer-events: none;
+}
+.boot-stage {
+  position: relative;
+  width: 160px;
+  height: 160px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+.boot-ring {
+  position: absolute;
+  inset: 0;
+  border-radius: 50%;
+  border: 3px solid var(--border);
+  border-top-color: var(--accent);
+  animation: boot-spin 0.9s linear infinite;
+}
+.boot-logo {
   font-family: var(--mono);
-  margin: 0;
-  white-space: pre-wrap;
-  font-size: 0.95rem;
+  font-weight: 700;
+  font-size: 1.8rem;
+  color: var(--accent);
+  letter-spacing: 0.08em;
+}
+@keyframes boot-spin {
+  to { transform: rotate(360deg); }
 }
 #boot-skip {
   position: fixed;
@@ -83,6 +107,24 @@ a { color: var(--accent); }
   transition: border-color 0.15s ease, color 0.15s ease;
 }
 #boot-skip:hover { color: var(--accent); border-color: var(--accent); }
+
+/* ---------- persistent corner logo mark ---------- */
+.logo-mark {
+  position: fixed;
+  top: 0.75rem;
+  right: 1rem;
+  z-index: 900;
+  font-family: var(--mono);
+  font-weight: 700;
+  font-size: 1rem;
+  letter-spacing: 0.08em;
+  color: var(--accent);
+  opacity: 0;
+  transform: translateY(-6px);
+  transition: opacity 0.4s ease, transform 0.4s ease;
+  pointer-events: none;
+}
+.logo-mark.show { opacity: 1; transform: translateY(0); }
 
 /* ---------- top bar / tabs ---------- */
 .topbar {
@@ -133,58 +175,143 @@ a { color: var(--accent); }
 .status { color: var(--muted); font-size: 0.8rem; margin-left: 0.5rem; }
 .status.ok { color: var(--accent); }
 
-/* ---------- welcome ---------- */
-.welcome-top {
-  display: flex;
-  justify-content: space-between;
-  align-items: flex-start;
-  gap: 2rem;
-  flex-wrap: wrap;
-  margin-bottom: 2rem;
+/* ---------- welcome (centered clock + preview dashboard) ---------- */
+.clockblock {
+  text-align: center;
+  margin: 2.5rem auto 2.5rem;
 }
-.ascii-banner {
-  color: var(--accent);
-  font-family: var(--mono);
-  margin: 0;
-  font-size: 0.72rem;
-  line-height: 1.15;
-}
-.clockblock { text-align: right; margin-left: auto; }
 .clock {
   font-family: var(--mono);
-  font-size: clamp(2.5rem, 9vw, 5rem);
+  font-size: clamp(3rem, 12vw, 6.5rem);
   font-weight: 700;
   color: var(--text);
   letter-spacing: 0.02em;
   line-height: 1;
 }
-.date { color: var(--muted); font-size: 1rem; margin-top: 0.5rem; }
-
-.scratch-area { margin-top: 1rem; }
-.scratch-head {
-  display: flex;
-  align-items: center;
-  margin-bottom: 0.5rem;
+.date {
   color: var(--muted);
-  font-size: 0.8rem;
-  text-transform: uppercase;
-  letter-spacing: 0.06em;
+  font-size: 1.05rem;
+  margin-top: 0.6rem;
 }
-#scratchpad {
-  width: 100%;
-  min-height: 220px;
-  resize: vertical;
+.greeting {
+  color: var(--accent);
+  font-size: 0.95rem;
+  margin-top: 0.35rem;
+  text-transform: lowercase;
+  letter-spacing: 0.04em;
+}
+
+/* preview cards grid */
+.preview-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+  gap: 1rem;
+}
+.preview-card {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  color: var(--text);
-  font-family: var(--sans);
-  font-size: 0.95rem;
-  padding: 1rem;
-  line-height: 1.6;
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
   transition: border-color 0.15s ease;
 }
-#scratchpad:focus { outline: none; border-color: var(--accent); }
+.preview-card:hover { border-color: var(--accent); }
+.preview-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+  background: var(--surface-2);
+  border: none;
+  border-bottom: 1px solid var(--border);
+  color: var(--text);
+  font-family: var(--sans);
+  cursor: pointer;
+  padding: 0.7rem 0.9rem;
+  text-align: left;
+  width: 100%;
+}
+.preview-title {
+  font-weight: 700;
+  font-size: 0.95rem;
+}
+.preview-open {
+  color: var(--muted);
+  font-size: 0.78rem;
+  transition: color 0.15s ease;
+}
+.preview-head:hover .preview-open { color: var(--accent); }
+.preview-body { padding: 0.9rem; }
+.preview-empty { color: var(--muted); font-style: italic; font-size: 0.85rem; margin: 0; }
+
+.preview-tiles { display: flex; flex-direction: column; gap: 0.4rem; }
+.preview-tile {
+  display: block;
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  text-decoration: none;
+  font-size: 0.85rem;
+  padding: 0.45rem 0.6rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: border-color 0.15s ease, color 0.15s ease;
+}
+.preview-tile:hover { border-color: var(--accent); color: var(--accent); }
+
+.preview-cols { display: flex; flex-direction: column; gap: 0.6rem; }
+.preview-col-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.preview-col-name {
+  font-size: 0.78rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+  color: var(--muted);
+}
+.preview-col-count {
+  color: var(--muted);
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  font-size: 0.68rem;
+  line-height: 1;
+  padding: 0.18rem 0.45rem;
+}
+.preview-col-cards { display: flex; flex-direction: column; gap: 0.25rem; margin-top: 0.25rem; }
+.preview-col-card {
+  font-size: 0.82rem;
+  color: var(--text);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.preview-stats { display: flex; flex-direction: column; gap: 0.6rem; }
+.preview-stat {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.preview-stat-label {
+  color: var(--muted);
+  font-size: 0.8rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.preview-stat-val {
+  font-family: var(--mono);
+  font-weight: 700;
+  font-size: 1.05rem;
+  color: var(--text);
+}
 
 /* ---------- inputs / buttons ---------- */
 input[type="text"], input[type="file"] {
@@ -719,7 +846,7 @@ button.btn:hover,
 .iface-addr .fam { color: var(--accent); flex: 0 0 auto; }
 .iface-addr .adr { word-break: break-all; text-align: right; }
 
-/* ---------- data ---------- */
+/* ---------- settings ---------- */
 .data-block {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -729,3 +856,44 @@ button.btn:hover,
 }
 .data-block h2 { font-size: 1.05rem; color: var(--text); margin: 0 0 0.35rem; }
 .data-block input[type="file"] { display: block; margin-top: 0.6rem; }
+
+.setting-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 1rem;
+  margin-top: 0.75rem;
+}
+.setting-label {
+  color: var(--text);
+  font-size: 0.9rem;
+}
+.setting-field { display: flex; align-items: center; gap: 0.4rem; }
+.setting-unit { color: var(--muted); font-size: 0.8rem; }
+.setting-row input[type="number"] {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  color: var(--text);
+  font-family: var(--mono);
+  font-size: 0.9rem;
+  padding: 0.4rem 0.55rem;
+  width: 7rem;
+  transition: border-color 0.15s ease;
+}
+.setting-row input[type="number"]:focus { outline: none; border-color: var(--accent); }
+.setting-row input[type="color"] {
+  width: 44px;
+  height: 30px;
+  padding: 0;
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  background: var(--surface-2);
+  cursor: pointer;
+}
+.setting-row input[type="checkbox"] {
+  width: 18px;
+  height: 18px;
+  accent-color: var(--accent);
+  cursor: pointer;
+}

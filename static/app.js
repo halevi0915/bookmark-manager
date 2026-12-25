@@ -43,43 +43,43 @@ function newId() {
 }
 
 // ===========================================================================
-// Boot animation (skippable, non-blocking)
+// Boot animation (SteamOS-like centered ring loader; skippable, non-blocking)
 // ===========================================================================
-function runBoot() {
-  const overlay = $("#boot-overlay");
-  const textNode = $("#boot-text");
-  if (!overlay || !textNode) return;
+// When finished (or skipped) the overlay fades out and the logo is "parked"
+// in the top-right corner as a persistent mark. If the boot animation is
+// disabled in settings, we skip straight to the parked logo. Never blocks
+// init(): previews/clock/data all load regardless.
+function parkLogo() {
+  const mark = $("#logo-mark");
+  if (mark) mark.classList.add("show");
+}
 
-  const lines = [
-    "> initializing dashboard...",
-    "> mounting /api endpoints",
-    "> ok",
-  ];
-  const full = lines.join("\n") + "\n";
-  let i = 0;
+function runBoot(enabled) {
+  const overlay = $("#boot-overlay");
+  if (!overlay) { parkLogo(); return; }
+
+  // Skipped by default / disabled: no animation, just park the mark.
+  if (!enabled) {
+    overlay.classList.add("hidden");
+    parkLogo();
+    return;
+  }
 
   let dismissed = false;
   const dismiss = () => {
     if (dismissed) return;
     dismissed = true;
-    clearInterval(timer);
-    overlay.classList.add("hidden");
+    clearTimeout(autoTimer);
+    overlay.classList.add("hidden"); // CSS fades it out
     document.removeEventListener("keydown", dismiss);
+    parkLogo();
   };
 
-  // ~400ms total type-out, then auto-dismiss shortly after.
-  const step = Math.max(8, Math.floor(400 / full.length));
-  const timer = setInterval(() => {
-    i += 1;
-    textNode.textContent = full.slice(0, i);
-    if (i >= full.length) {
-      clearInterval(timer);
-      setTimeout(dismiss, 120);
-    }
-  }, step);
-
+  // Short (~1s) then auto-dismiss. Skippable via click / key / button.
+  const autoTimer = setTimeout(dismiss, 1000);
   overlay.addEventListener("click", dismiss);
-  $("#boot-skip").addEventListener("click", (e) => { e.stopPropagation(); dismiss(); });
+  const skip = $("#boot-skip");
+  if (skip) skip.addEventListener("click", (e) => { e.stopPropagation(); dismiss(); });
   document.addEventListener("keydown", dismiss);
 }
 
@@ -106,61 +106,33 @@ function initTabs() {
 }
 
 // ===========================================================================
-// Welcome: clock + ASCII banner
+// Welcome: large centered clock, date, and time-of-day greeting
 // ===========================================================================
-const ASCII_BANNER = [
-  " ___   ___   ___  _  _  ___  ___   ___   ___  ___ ",
-  "|   \\ / _ \\ / __|| || || _ )/ _ \\ / _ \\ | _ \\|   \\",
-  "| |) | (_) |\\__ \\| __ || _ \\ (_) | (_) ||   /| |) |",
-  "|___/ \\___/ |___/|_||_||___/\\___/ \\___/ |_|_\\|___/",
-].join("\n");
+function greetingFor(hour) {
+  if (hour < 5) return "good night";
+  if (hour < 12) return "good morning";
+  if (hour < 18) return "good afternoon";
+  return "good evening";
+}
 
 function initClock() {
-  const banner = $(".ascii-banner");
-  if (banner) banner.textContent = ASCII_BANNER;
-
   const clock = $("#clock");
   const dateEl = $("#date");
+  const greetEl = $("#greeting");
+  if (!clock) return;
   const pad = (n) => String(n).padStart(2, "0");
   const tick = () => {
     const now = new Date();
     clock.textContent = `${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-    dateEl.textContent = now.toLocaleDateString(undefined, {
-      weekday: "long", year: "numeric", month: "long", day: "numeric",
-    });
+    if (dateEl) {
+      dateEl.textContent = now.toLocaleDateString(undefined, {
+        weekday: "long", year: "numeric", month: "long", day: "numeric",
+      });
+    }
+    if (greetEl) greetEl.textContent = greetingFor(now.getHours());
   };
   tick();
   setInterval(tick, 1000);
-}
-
-// ===========================================================================
-// Scratchpad (autosave debounced ~500ms)
-// ===========================================================================
-function initScratchpad() {
-  const ta = $("#scratchpad");
-  const status = $("#scratch-status");
-  if (!ta) return;
-
-  api("/api/scratchpad")
-    .then((d) => { ta.value = (d && d.text) || ""; })
-    .catch(() => {});
-
-  const save = debounce(async () => {
-    try {
-      await api("/api/scratchpad", {
-        method: "PUT",
-        headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ text: ta.value }),
-      });
-      status.textContent = "saved";
-      status.classList.add("ok");
-      setTimeout(() => { status.textContent = ""; status.classList.remove("ok"); }, 1200);
-    } catch {
-      status.textContent = "save failed";
-    }
-  }, 500);
-
-  ta.addEventListener("input", () => { status.textContent = "..."; save(); });
 }
 
 // ===========================================================================
@@ -942,10 +914,200 @@ function initServer() {
 }
 
 // ===========================================================================
-// Data: export / import
+// Welcome previews: compact read-only cards that click through to full tabs
 // ===========================================================================
-function initData() {
-  // Ensure the export anchor points at the download endpoint.
+// Each card's header click jumps to the corresponding full tab via showTab().
+// User-supplied strings go through el()'s text: -> textContent (never HTML).
+function previewCard(tabName, title, bodyNode) {
+  const header = el("button", {
+    class: "preview-head",
+    type: "button",
+    title: `open ${title}`,
+  }, [
+    el("span", { class: "preview-title", text: title }),
+    el("span", { class: "preview-open", text: "open \u2192" }),
+  ]);
+  header.addEventListener("click", () => showTab(tabName));
+  return el("div", { class: "preview-card" }, [header, bodyNode]);
+}
+
+function renderBookmarksPreview(body) {
+  body.textContent = "";
+  if (!bookmarks.length) {
+    body.appendChild(el("p", { class: "preview-empty", text: "No bookmarks yet." }));
+    return;
+  }
+  const tiles = el("div", { class: "preview-tiles" });
+  bookmarks.slice(0, 6).forEach((bm) => {
+    tiles.appendChild(el("a", {
+      class: "preview-tile",
+      href: bm.url,
+      target: "_blank",
+      rel: "noopener noreferrer",
+      text: bm.name || bm.url,
+    }));
+  });
+  body.appendChild(tiles);
+}
+
+function renderBoardPreview(body) {
+  body.textContent = "";
+  const cols = Array.isArray(board.columns) ? board.columns : [];
+  if (!cols.length) {
+    body.appendChild(el("p", { class: "preview-empty", text: "No columns yet." }));
+    return;
+  }
+  const list = el("div", { class: "preview-cols" });
+  cols.slice(0, 4).forEach((col) => {
+    const cards = board.cards.filter((c) => c.columnId === col.id);
+    const titles = cards.slice(0, 2).map((c) =>
+      el("span", { class: "preview-col-card", text: c.name || "untitled" }));
+    const summary = cards.length
+      ? titles
+      : [el("span", { class: "preview-empty", text: "empty" })];
+    list.appendChild(el("div", { class: "preview-col" }, [
+      el("div", { class: "preview-col-head" }, [
+        el("span", { class: "preview-col-name", text: col.name || "column" }),
+        el("span", { class: "preview-col-count", text: String(cards.length) }),
+      ]),
+      el("div", { class: "preview-col-cards" }, summary),
+    ]));
+  });
+  body.appendChild(list);
+}
+
+function renderServerPreview(body, info) {
+  body.textContent = "";
+  if (!info) {
+    body.appendChild(el("p", { class: "preview-empty", text: "loading..." }));
+    return;
+  }
+  const cpu = (info.cpu && Number(info.cpu.percent)) || 0;
+  const mem = (info.memory && Number(info.memory.percent)) || 0;
+  const stats = el("div", { class: "preview-stats" }, [
+    el("div", { class: "preview-stat" }, [
+      el("span", { class: "preview-stat-label", text: "CPU" }),
+      el("span", { class: "preview-stat-val", text: `${cpu.toFixed(1)}%` }),
+    ]),
+    el("div", { class: "preview-stat" }, [
+      el("span", { class: "preview-stat-label", text: "Memory" }),
+      el("span", { class: "preview-stat-val", text: `${mem.toFixed(1)}%` }),
+    ]),
+    el("div", { class: "preview-stat" }, [
+      el("span", { class: "preview-stat-label", text: "Uptime" }),
+      el("span", { class: "preview-stat-val", text: fmtDuration(info.uptime_seconds) }),
+    ]),
+  ]);
+  body.appendChild(stats);
+}
+
+let welcomeServerTimer = null;
+
+function stopWelcomeServerPoll() {
+  if (welcomeServerTimer) { clearTimeout(welcomeServerTimer); welcomeServerTimer = null; }
+}
+
+function initWelcome() {
+  const grid = $("#welcome-previews");
+  if (!grid) return;
+
+  const bmBody = el("div", { class: "preview-body" });
+  const boardBody = el("div", { class: "preview-body" });
+  const srvBody = el("div", { class: "preview-body" });
+
+  grid.textContent = "";
+  grid.appendChild(previewCard("bookmarks", "Bookmarks", bmBody));
+  grid.appendChild(previewCard("board", "Board", boardBody));
+  grid.appendChild(previewCard("server", "Server", srvBody));
+
+  const renderAll = () => {
+    renderBookmarksPreview(bmBody);
+    renderBoardPreview(boardBody);
+  };
+  renderAll();
+  renderServerPreview(srvBody, null);
+
+  // Re-render bookmark/board previews whenever the Welcome tab becomes
+  // visible so freshly-loaded data shows up.
+  tabHooks["welcome"] = () => {
+    renderAll();
+    // Light slow poll for server stats only while Welcome is visible.
+    const poll = async () => {
+      const panel = $('.panel[data-panel="welcome"]');
+      if (!panel || panel.hidden) { stopWelcomeServerPoll(); return; }
+      try {
+        const info = await api("/api/server-info");
+        renderServerPreview(srvBody, info);
+      } catch { /* leave previous preview in place */ }
+      welcomeServerTimer = setTimeout(poll, 5000);
+    };
+    stopWelcomeServerPoll();
+    poll();
+  };
+}
+
+// ===========================================================================
+// Settings: accent color, server refresh interval, boot-animation toggle,
+// plus export / import. Persisted in state.settings via /api/settings.
+// ===========================================================================
+// window.__settings is populated early in init() so accent + refresh apply
+// immediately; controls below write back through a debounced PUT.
+function applyAccent(hex) {
+  if (typeof hex === "string" && hex) {
+    document.documentElement.style.setProperty("--accent", hex);
+  }
+}
+
+const saveSettings = debounce(async (patch) => {
+  try {
+    const next = await api("/api/settings", {
+      method: "PUT",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(patch),
+    });
+    window.__settings = next || window.__settings;
+  } catch (e) { console.error(e); }
+}, 400);
+
+function initSettings() {
+  const s = window.__settings || {};
+
+  // --- Accent color picker: live apply + debounced persist ---
+  const accent = $("#accent-picker");
+  if (accent) {
+    if (typeof s.accent === "string" && /^#[0-9a-fA-F]{6}$/.test(s.accent)) {
+      accent.value = s.accent;
+    }
+    accent.addEventListener("input", () => {
+      applyAccent(accent.value);
+      saveSettings({ accent: accent.value });
+    });
+  }
+
+  // --- Server refresh interval ---
+  const refresh = $("#refresh-interval");
+  if (refresh) {
+    if (Number.isFinite(Number(s.serverRefreshMs))) refresh.value = s.serverRefreshMs;
+    refresh.addEventListener("change", () => {
+      let v = Math.round(Number(refresh.value));
+      if (!Number.isFinite(v) || v < 100) v = 100;
+      refresh.value = v;
+      window.__settings = Object.assign({}, window.__settings, { serverRefreshMs: v });
+      saveSettings({ serverRefreshMs: v });
+    });
+  }
+
+  // --- Boot-animation toggle ---
+  const boot = $("#boot-toggle");
+  if (boot) {
+    boot.checked = !!s.bootAnimation;
+    boot.addEventListener("change", () => {
+      window.__settings = Object.assign({}, window.__settings, { bootAnimation: boot.checked });
+      saveSettings({ bootAnimation: boot.checked });
+    });
+  }
+
+  // --- Export / import ---
   const exportLink = $("#export-link");
   if (exportLink) exportLink.href = "/api/export";
 
@@ -965,11 +1127,6 @@ function initData() {
       status.classList.add("ok");
       // Reload all UI state from the server.
       await Promise.all([loadBookmarks(), loadBoard()]);
-      const ta = $("#scratchpad");
-      if (ta) {
-        const sp = await api("/api/scratchpad").catch(() => null);
-        if (sp) ta.value = sp.text || "";
-      }
     } catch (e) {
       status.textContent = "import failed";
       console.error(e);
@@ -982,15 +1139,30 @@ function initData() {
 // ===========================================================================
 // Boot
 // ===========================================================================
-function init() {
-  runBoot(); // overlay only; does not block the calls below
+async function loadSettings() {
+  try {
+    const s = await api("/api/settings");
+    window.__settings = s && typeof s === "object" ? s : {};
+  } catch {
+    window.__settings = {};
+  }
+  return window.__settings;
+}
+
+async function init() {
+  // Fetch settings first so the accent + refresh interval are in effect
+  // before anything renders, and the boot animation can be gated on them.
+  const s = await loadSettings();
+  applyAccent(s.accent);
+
+  runBoot(!!s.bootAnimation); // overlay only; never blocks the calls below
   initTabs();
   initClock();
-  initScratchpad();
+  initWelcome();
   initBookmarks();
   initBoard();
   initServer();
-  initData();
+  initSettings();
   showTab("welcome");
 }
 
