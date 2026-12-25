@@ -583,9 +583,23 @@ function initBoard() {
 }
 
 // ===========================================================================
-// Server info (HOST stats; poll while visible)
+// Server info: dense read-only host dashboard (psutil payload; poll visible)
 // ===========================================================================
-let serverTimer = null;
+
+// Single tunable default. FEAT-004 may override at runtime via a settings
+// value (window.__settings.serverRefreshMs); this constant is the fallback.
+const SERVER_REFRESH_MS = 1000;
+
+function serverRefreshMs() {
+  const s = window.__settings;
+  const v = s && Number(s.serverRefreshMs);
+  return Number.isFinite(v) && v >= 100 ? v : SERVER_REFRESH_MS;
+}
+
+let serverTimer = null; // schedules the next fetch
+let serverRingRAF = null; // animation frame for the fill ring
+let serverCycleStart = 0; // timestamp the current refresh cycle began
+let netPrev = null; // { bytes_sent, bytes_recv, t } from the previous sample
 
 function fmtBytes(n) {
   if (typeof n !== "number" || !isFinite(n)) return "n/a";
@@ -608,6 +622,14 @@ function fmtDuration(sec) {
   return parts.join(" ");
 }
 
+// Bytes-per-second -> human rate. Reuses the byte scale, suffixed "/s".
+function fmtRate(bytesPerSec) {
+  if (typeof bytesPerSec !== "number" || !isFinite(bytesPerSec) || bytesPerSec < 0) {
+    return "n/a";
+  }
+  return `${fmtBytes(bytesPerSec)}/s`;
+}
+
 function stat(label, value, sub, percent) {
   const children = [
     el("div", { class: "stat-label", text: label }),
@@ -622,45 +644,300 @@ function stat(label, value, sub, percent) {
   return el("div", { class: "stat" }, children);
 }
 
+function section(title, body) {
+  return el("div", { class: "srv-section" }, [
+    el("div", { class: "srv-section-title", text: title }),
+    body,
+  ]);
+}
+
+// Build a single SVG circle whose stroke is drawn as a dash and whose offset
+// animates toward full across the refresh interval. Returns { svg, fill }.
+const RING_R = 16;
+const RING_CIRC = 2 * Math.PI * RING_R;
+
+function buildRing() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "srv-ring");
+  svg.setAttribute("width", "40");
+  svg.setAttribute("height", "40");
+  svg.setAttribute("viewBox", "0 0 40 40");
+
+  const track = document.createElementNS(ns, "circle");
+  track.setAttribute("class", "srv-ring-track");
+  track.setAttribute("cx", "20");
+  track.setAttribute("cy", "20");
+  track.setAttribute("r", String(RING_R));
+  track.setAttribute("fill", "none");
+  track.setAttribute("stroke-width", "4");
+
+  const fill = document.createElementNS(ns, "circle");
+  fill.setAttribute("class", "srv-ring-fill");
+  fill.setAttribute("cx", "20");
+  fill.setAttribute("cy", "20");
+  fill.setAttribute("r", String(RING_R));
+  fill.setAttribute("fill", "none");
+  fill.setAttribute("stroke-width", "4");
+  fill.setAttribute("stroke-linecap", "round");
+  fill.setAttribute("stroke-dasharray", String(RING_CIRC));
+  fill.setAttribute("stroke-dashoffset", String(RING_CIRC));
+
+  svg.appendChild(track);
+  svg.appendChild(fill);
+  return { svg, fill };
+}
+
+// Fixed scaffold (top bar with ring + countdown + identity, and the section
+// hosts) is built once so live refreshes only patch the values in place.
+function buildServerScaffold(root) {
+  root.textContent = "";
+
+  const { svg, fill } = buildRing();
+  const countVal = el("span", { class: "srv-countdown-val", text: "--" });
+  const refresh = el("div", { class: "srv-refresh" }, [
+    svg,
+    el("div", { class: "srv-countdown" }, [
+      countVal,
+      el("span", { class: "srv-countdown-label", text: "next refresh" }),
+    ]),
+  ]);
+
+  const hostEl = el("span", { class: "srv-ident-host", text: "" });
+  const platEl = el("span", { class: "srv-ident-plat", text: "" });
+  const ident = el("div", { class: "srv-ident" }, [hostEl, platEl]);
+
+  const topbar = el("div", { class: "srv-topbar" }, [refresh, ident]);
+
+  const cpuBody = el("div", {});
+  const memBody = el("div", { class: "srv-grid" });
+  const diskBody = el("div", { class: "srv-grid" });
+  const netBody = el("div", {});
+  const sysBody = el("div", { class: "srv-grid" });
+
+  root.appendChild(topbar);
+  root.appendChild(section("CPU", cpuBody));
+  root.appendChild(section("Memory", memBody));
+  root.appendChild(section("Disks", diskBody));
+  root.appendChild(section("Network", netBody));
+  root.appendChild(section("System", sysBody));
+
+  return { ringFill: fill, countVal, hostEl, platEl, cpuBody, memBody, diskBody, netBody, sysBody };
+}
+
+let serverEls = null; // cached scaffold references for the current panel
+
+function renderCpu(body, cpu) {
+  body.textContent = "";
+  const grid = el("div", { class: "srv-grid" });
+
+  const pct = Number(cpu.percent) || 0;
+  grid.appendChild(stat("CPU usage", `${pct.toFixed(1)}%`, null, pct));
+
+  const logical = cpu.count_logical;
+  const physical = cpu.count_physical;
+  grid.appendChild(stat(
+    "Cores",
+    `${physical != null ? physical : "?"} / ${logical != null ? logical : "?"}`,
+    "physical / logical",
+  ));
+
+  if (typeof cpu.freq_mhz === "number" && cpu.freq_mhz > 0) {
+    grid.appendChild(stat("Frequency", `${(cpu.freq_mhz / 1000).toFixed(2)} GHz`,
+      `${Math.round(cpu.freq_mhz)} MHz`));
+  }
+  body.appendChild(grid);
+
+  // Per-core mini bars: one per logical core.
+  const cores = Array.isArray(cpu.per_core) ? cpu.per_core : [];
+  if (cores.length) {
+    const wrap = el("div", { class: "srv-cores" });
+    cores.forEach((v, i) => {
+      const cp = Number(v) || 0;
+      const bar = el("div", { class: "bar" }, [el("span", {})]);
+      bar.firstChild.style.width = `${Math.max(0, Math.min(100, cp))}%`;
+      wrap.appendChild(el("div", { class: "core" }, [
+        el("div", { class: "core-head" }, [
+          el("span", { class: "core-id", text: `c${i}` }),
+          el("span", { class: "core-pct", text: `${cp.toFixed(0)}%` }),
+        ]),
+        bar,
+      ]));
+    });
+    body.appendChild(wrap);
+  }
+}
+
+function renderMemory(body, mem) {
+  body.textContent = "";
+  const vpct = Number(mem.percent) || 0;
+  body.appendChild(stat(
+    "RAM",
+    `${fmtBytes(mem.used)} / ${fmtBytes(mem.total)}`,
+    `${vpct.toFixed(1)}% used  \u00b7  ${fmtBytes(mem.available)} available`,
+    vpct,
+  ));
+  const swap = mem.swap || {};
+  const spct = Number(swap.percent) || 0;
+  body.appendChild(stat(
+    "Swap",
+    `${fmtBytes(swap.used)} / ${fmtBytes(swap.total)}`,
+    `${spct.toFixed(1)}% used`,
+    spct,
+  ));
+}
+
+function renderDisks(body, disks, diskIo) {
+  body.textContent = "";
+  (Array.isArray(disks) ? disks : []).forEach((dk) => {
+    const pct = Number(dk.percent) || 0;
+    const tile = stat(
+      dk.mountpoint || dk.device || "disk",
+      `${fmtBytes(dk.used)} / ${fmtBytes(dk.total)}`,
+      `${pct.toFixed(1)}% used  \u00b7  ${fmtBytes(dk.free)} free`,
+      pct,
+    );
+    const meta = el("div", { class: "stat-meta",
+      text: `${dk.device || ""}  ${dk.fstype || ""}`.trim() });
+    tile.appendChild(meta);
+    body.appendChild(tile);
+  });
+
+  if (diskIo && typeof diskIo === "object") {
+    body.appendChild(stat(
+      "Disk I/O",
+      `\u2191 ${fmtBytes(diskIo.write_bytes)}  \u2193 ${fmtBytes(diskIo.read_bytes)}`,
+      `${diskIo.write_count} writes  \u00b7  ${diskIo.read_count} reads`,
+    ));
+  }
+}
+
+function renderNetwork(body, netIo, netAddrs) {
+  body.textContent = "";
+  const grid = el("div", { class: "srv-grid" });
+  const io = netIo || {};
+
+  grid.appendChild(stat(
+    "Transferred",
+    `\u2191 ${fmtBytes(io.bytes_sent)}  \u2193 ${fmtBytes(io.bytes_recv)}`,
+    `${io.packets_sent != null ? io.packets_sent : "?"} pkts sent  \u00b7  ${io.packets_recv != null ? io.packets_recv : "?"} pkts recv`,
+  ));
+
+  // Throughput: rate of change of counters between successive refreshes.
+  const now = performance.now();
+  let upRate = null;
+  let downRate = null;
+  if (netIo && netPrev && now > netPrev.t) {
+    const dt = (now - netPrev.t) / 1000;
+    upRate = Math.max(0, (io.bytes_sent - netPrev.bytes_sent) / dt);
+    downRate = Math.max(0, (io.bytes_recv - netPrev.bytes_recv) / dt);
+  }
+  grid.appendChild(stat(
+    "Throughput",
+    upRate == null
+      ? "\u2191 n/a  \u2193 n/a"
+      : `\u2191 ${fmtRate(upRate)}  \u2193 ${fmtRate(downRate)}`,
+    "rate since last refresh",
+  ));
+  if (netIo) {
+    netPrev = { bytes_sent: io.bytes_sent, bytes_recv: io.bytes_recv, t: now };
+  }
+  body.appendChild(grid);
+
+  // Interface addresses, when the payload carries them.
+  const ifaces = netAddrs && typeof netAddrs === "object" ? netAddrs : {};
+  const names = Object.keys(ifaces);
+  if (names.length) {
+    const wrap = el("div", { class: "srv-ifaces" });
+    names.forEach((name) => {
+      const rows = (ifaces[name] || []).map((a) =>
+        el("div", { class: "iface-addr" }, [
+          el("span", { class: "fam", text: a.family || "" }),
+          el("span", { class: "adr", text: a.address || "" }),
+        ]));
+      wrap.appendChild(el("div", { class: "iface" }, [
+        el("div", { class: "iface-name", text: name }),
+        ...rows,
+      ]));
+    });
+    body.appendChild(wrap);
+  }
+}
+
+function renderSystem(body, d) {
+  body.textContent = "";
+  const load = Array.isArray(d.load_average)
+    ? d.load_average.map((x) => Number(x).toFixed(2)).join("  /  ")
+    : "n/a";
+  const bootDate = typeof d.boot_time === "number"
+    ? new Date(d.boot_time * 1000).toLocaleString()
+    : "n/a";
+
+  body.appendChild(stat("Uptime", fmtDuration(d.uptime_seconds)));
+  body.appendChild(stat("Boot time", bootDate));
+  body.appendChild(stat("Processes", d.processes != null ? String(d.processes) : "n/a"));
+  body.appendChild(stat("load avg (1m / 5m / 15m)", load));
+}
+
 async function refreshServerInfo() {
-  const grid = $("#server-info");
-  if (!grid) return;
+  const root = $("#server-info");
+  if (!root) return;
+  if (!serverEls || !root.firstChild) {
+    serverEls = buildServerScaffold(root);
+  }
   let d;
   try {
     d = await api("/api/server-info");
   } catch {
-    grid.textContent = "";
-    grid.appendChild(el("p", { class: "note", text: "failed to load server info" }));
+    root.textContent = "";
+    root.appendChild(el("p", { class: "note", text: "failed to load server info" }));
+    serverEls = null;
     return;
   }
-  const cpu = d.cpu || {};
-  const mem = d.memory || {};
-  const disk = d.disk || {};
-  const load = Array.isArray(cpu.load_average)
-    ? cpu.load_average.map((x) => Number(x).toFixed(2)).join("  ")
-    : "n/a";
+  const e = serverEls;
+  e.hostEl.textContent = d.hostname || "n/a";
+  e.platEl.textContent = d.platform || "";
+  renderCpu(e.cpuBody, d.cpu || {});
+  renderMemory(e.memBody, d.memory || {});
+  renderDisks(e.diskBody, d.disks, d.disk_io);
+  renderNetwork(e.netBody, d.net_io, d.net_addrs);
+  renderSystem(e.sysBody, d);
+}
 
-  grid.textContent = "";
-  grid.appendChild(stat("CPU", `${Number(cpu.percent || 0).toFixed(0)}%`,
-    `${cpu.count != null ? cpu.count + " cores" : ""}`, Number(cpu.percent) || 0));
-  grid.appendChild(stat("Memory", `${fmtBytes(mem.used)} / ${fmtBytes(mem.total)}`,
-    `${Number(mem.percent || 0).toFixed(0)}% used`, Number(mem.percent) || 0));
-  grid.appendChild(stat("Disk", `${fmtBytes(disk.used)} / ${fmtBytes(disk.total)}`,
-    `${Number(disk.percent || 0).toFixed(0)}% used`, Number(disk.percent) || 0));
-  grid.appendChild(stat("Uptime", fmtDuration(d.uptime_seconds)));
-  grid.appendChild(stat("Load avg", load, "1m  5m  15m"));
-  grid.appendChild(stat("Host", d.hostname || "n/a", d.platform || ""));
+// Smoothly advance the fill ring + numeric countdown toward the next refresh.
+function animateRing() {
+  if (!serverEls) return;
+  const interval = serverRefreshMs();
+  const elapsed = performance.now() - serverCycleStart;
+  const frac = Math.max(0, Math.min(1, elapsed / interval));
+  // Offset goes from full circumference (empty) to 0 (full ring).
+  serverEls.ringFill.setAttribute("stroke-dashoffset", String(RING_CIRC * (1 - frac)));
+  const remaining = Math.max(0, (interval - elapsed) / 1000);
+  serverEls.countVal.textContent = `${remaining.toFixed(1)}s`;
+  serverRingRAF = requestAnimationFrame(animateRing);
+}
+
+function stopServerLoop() {
+  if (serverTimer) { clearTimeout(serverTimer); serverTimer = null; }
+  if (serverRingRAF) { cancelAnimationFrame(serverRingRAF); serverRingRAF = null; }
+}
+
+function serverTick() {
+  const panel = $('.panel[data-panel="server"]');
+  if (!panel || panel.hidden) { stopServerLoop(); return; }
+  serverCycleStart = performance.now();
+  refreshServerInfo();
+  serverTimer = setTimeout(serverTick, serverRefreshMs());
 }
 
 function initServer() {
   tabHooks["server"] = () => {
-    refreshServerInfo();
-    if (serverTimer) clearInterval(serverTimer);
-    serverTimer = setInterval(() => {
-      const panel = $('.panel[data-panel="server"]');
-      if (panel && !panel.hidden) refreshServerInfo();
-      else { clearInterval(serverTimer); serverTimer = null; }
-    }, 3000);
+    stopServerLoop();
+    serverEls = null; // rebuild scaffold fresh each time the tab is shown
+    netPrev = null; // reset throughput baseline
+    serverCycleStart = performance.now();
+    serverTick();
+    animateRing();
   };
 }
 

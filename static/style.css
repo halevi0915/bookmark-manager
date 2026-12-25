@@ -550,13 +550,82 @@ button.btn:hover,
 }
 .detail-desc:focus, .detail-title:focus { outline: none; border-color: var(--accent); }
 
-/* ---------- server ---------- */
-.server-grid {
-  display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(240px, 1fr));
-  gap: 0.9rem;
-  margin-top: 1rem;
+/* ---------- server dashboard (dense, read-only host metrics) ---------- */
+.server-dash { width: 100%; }
+
+/* top bar: refresh ring + countdown + host identity */
+.srv-topbar {
+  display: flex;
+  align-items: center;
+  gap: 1rem;
+  margin-bottom: 1.25rem;
+  padding-bottom: 1rem;
+  border-bottom: 1px solid var(--border);
+  flex-wrap: wrap;
 }
+.srv-refresh {
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+}
+.srv-ring { display: block; flex: 0 0 auto; }
+.srv-ring-track { stroke: var(--border); }
+.srv-ring-fill {
+  stroke: var(--accent);
+  transform: rotate(-90deg);
+  transform-origin: 50% 50%;
+}
+.srv-countdown {
+  display: flex;
+  flex-direction: column;
+  line-height: 1.2;
+}
+.srv-countdown-val {
+  font-family: var(--mono);
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text);
+}
+.srv-countdown-label {
+  color: var(--muted);
+  font-size: 0.68rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.srv-ident {
+  display: flex;
+  flex-direction: column;
+  margin-left: auto;
+  text-align: right;
+  min-width: 0;
+}
+.srv-ident-host {
+  font-family: var(--mono);
+  font-weight: 700;
+  color: var(--accent);
+  word-break: break-all;
+}
+.srv-ident-plat { color: var(--muted); font-size: 0.74rem; word-break: break-word; }
+
+/* section headings */
+.srv-section { margin-bottom: 1.5rem; }
+.srv-section-title {
+  color: var(--muted);
+  font-size: 0.74rem;
+  text-transform: uppercase;
+  letter-spacing: 0.08em;
+  margin: 0 0 0.75rem;
+  padding-bottom: 0.35rem;
+  border-bottom: 1px solid var(--border);
+}
+
+/* grid of stat tiles */
+.srv-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
+  gap: 0.9rem;
+}
+
 .stat {
   background: var(--surface);
   border: 1px solid var(--border);
@@ -577,7 +646,7 @@ button.btn:hover,
   margin-top: 0.35rem;
   word-break: break-word;
 }
-.stat-sub { color: var(--muted); font-size: 0.74rem; margin-top: 0.2rem; }
+.stat-sub { color: var(--muted); font-size: 0.74rem; margin-top: 0.2rem; word-break: break-word; }
 .bar {
   height: 6px;
   background: var(--border);
@@ -586,6 +655,69 @@ button.btn:hover,
   overflow: hidden;
 }
 .bar > span { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
+
+/* per-core mini bars */
+.srv-cores {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(90px, 1fr));
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+}
+.core {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.45rem 0.5rem;
+}
+.core-head {
+  display: flex;
+  justify-content: space-between;
+  align-items: baseline;
+  gap: 0.3rem;
+}
+.core-id { color: var(--muted); font-size: 0.66rem; font-family: var(--mono); }
+.core-pct { font-size: 0.78rem; font-weight: 700; font-family: var(--mono); }
+.core .bar { margin-top: 0.35rem; height: 5px; }
+
+/* disk tiles carry a little extra meta */
+.stat-meta {
+  color: var(--muted);
+  font-size: 0.7rem;
+  font-family: var(--mono);
+  margin-top: 0.3rem;
+  word-break: break-all;
+}
+
+/* interface address list */
+.srv-ifaces {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
+  gap: 0.6rem;
+  margin-top: 0.75rem;
+}
+.iface {
+  background: var(--surface-2);
+  border: 1px solid var(--border);
+  border-radius: var(--radius);
+  padding: 0.5rem 0.65rem;
+}
+.iface-name {
+  font-family: var(--mono);
+  font-weight: 700;
+  color: var(--text);
+  font-size: 0.82rem;
+  margin-bottom: 0.25rem;
+}
+.iface-addr {
+  display: flex;
+  justify-content: space-between;
+  gap: 0.5rem;
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  color: var(--muted);
+}
+.iface-addr .fam { color: var(--accent); flex: 0 0 auto; }
+.iface-addr .adr { word-break: break-all; text-align: right; }
 
 /* ---------- data ---------- */
 .data-block {
