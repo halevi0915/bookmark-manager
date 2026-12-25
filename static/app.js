@@ -657,6 +657,18 @@ let serverRingRAF = null; // animation frame for the fill ring
 let serverCycleStart = 0; // timestamp the current refresh cycle began
 let netPrev = null; // { bytes_sent, bytes_recv, t } from the previous sample
 
+// Which view the Server tab is currently showing. The poll loop runs the same
+// way in both states; this flag is how we detect an actual online<->offline
+// transition so the DOM is only rebuilt when the state really changes (no
+// per-cycle teardown, so the offline animation never restarts and the live
+// dashboard never flickers). null = nothing built yet (forces a first build).
+let serverView = null; // "dashboard" | "offline" | null
+
+// Hard cap on how long a single /api/server-info fetch may hang before it is
+// treated as "server unreachable". Without this an unreachable/hung host would
+// leave the request pending forever and the tab stuck on its last view.
+const SERVER_FETCH_TIMEOUT_MS = 4000;
+
 // Rolling in-browser history for the inline-SVG sparklines. Each is a plain
 // array of recent samples (newest pushed at the end) capped at SPARK_LEN. They
 // live at module scope like netPrev and are reset together in tabHooks.server
@@ -1244,20 +1256,78 @@ function renderHero(d) {
   e.heroUptime.set(fmtDuration(d.uptime_seconds));
 }
 
+// ---------------------------------------------------------------------------
+// Offline screen. Shown whenever /api/server-info cannot be reached (network
+// error, non-2xx, or timeout). A single large "OFFLINE" word is the hero of
+// the view; a terse secondary line reassures that the tab is still retrying.
+// A subtle breathing animation (CSS) signals the active retry without any JS
+// timer of its own. Built ONCE per offline episode: once this screen is up,
+// further failed polls leave it untouched, so the animation never restarts and
+// there is no flicker. No raw error text is ever surfaced here. All content is
+// textContent / SVG attributes - never innerHTML.
+// ---------------------------------------------------------------------------
+function buildOfflineScreen(root) {
+  root.textContent = "";
+  const word = el("div", { class: "srv-offline-word", text: "OFFLINE" });
+  const note = el("div", { class: "srv-offline-note", text: "waiting for server\u2026" });
+  const dot = el("span", { class: "srv-offline-dot", "aria-hidden": "true" });
+  const status = el("div", { class: "srv-offline-status" }, [dot, note]);
+  const screen = el("div", { class: "srv-offline", role: "status", "aria-live": "polite" }, [
+    word,
+    status,
+  ]);
+  root.appendChild(screen);
+}
+
+// Fetch /api/server-info with a timeout so an unreachable/hung host cannot keep
+// the request pending forever. Rejects on network error, non-2xx (via api()),
+// or when the abort timer fires. The caller treats any rejection as "offline".
+async function fetchServerInfo() {
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), SERVER_FETCH_TIMEOUT_MS);
+  try {
+    return await api("/api/server-info", { signal: ctrl.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Switch the panel into the offline view. No-op (leaves the existing screen and
+// its running animation in place) when already offline, so repeated failures do
+// not thrash the DOM.
+function showServerOffline(root) {
+  if (serverView === "offline") return;
+  buildOfflineScreen(root);
+  serverEls = null; // force a fresh dashboard scaffold on the next reconnect
+  serverView = "offline";
+}
+
 async function refreshServerInfo() {
   const root = $("#server-info");
   if (!root) return;
-  if (!serverEls || !root.firstChild) {
-    serverEls = buildServerScaffold(root);
-  }
+
   let d;
   try {
-    d = await api("/api/server-info");
+    d = await fetchServerInfo();
   } catch {
-    root.textContent = "";
-    root.appendChild(el("p", { class: "note", text: "failed to load server info" }));
-    serverEls = null;
+    // Network error, non-2xx, or timeout -> show (or keep) the offline screen.
+    showServerOffline(root);
     return;
+  }
+
+  // Reconnected (or first successful poll). Rebuild the live dashboard scaffold
+  // exactly once on the offline->online transition, then fall through to the
+  // normal in-place updates. Reset the throughput baseline and sparkline
+  // windows the same way tabHooks.server does, so the first post-reconnect
+  // sample cannot produce a garbage throughput spike or a stale history line.
+  if (serverView !== "dashboard" || !serverEls || !root.firstChild) {
+    serverEls = buildServerScaffold(root);
+    serverView = "dashboard";
+    netPrev = null;
+    cpuHist = [];
+    memHist = [];
+    netUpHist = [];
+    netDownHist = [];
   }
   const e = serverEls;
   e.hostEl.textContent = d.hostname || "n/a";
@@ -1274,15 +1344,20 @@ async function refreshServerInfo() {
 }
 
 // Smoothly advance the fill ring + numeric countdown toward the next refresh.
+// The loop keeps running regardless of view: while offline the ring scaffold
+// is absent (serverEls is null), so we simply skip the ring update and keep
+// requesting frames, which lets the ring resume cleanly once the dashboard is
+// rebuilt on reconnect. The loop is torn down only by stopServerLoop().
 function animateRing() {
-  if (!serverEls) return;
-  const interval = serverRefreshMs();
-  const elapsed = performance.now() - serverCycleStart;
-  const frac = Math.max(0, Math.min(1, elapsed / interval));
-  // Offset goes from full circumference (empty) to 0 (full ring).
-  serverEls.ringFill.setAttribute("stroke-dashoffset", String(RING_CIRC * (1 - frac)));
-  const remaining = Math.max(0, (interval - elapsed) / 1000);
-  serverEls.countVal.textContent = `${remaining.toFixed(1)}s`;
+  if (serverEls && serverEls.ringFill) {
+    const interval = serverRefreshMs();
+    const elapsed = performance.now() - serverCycleStart;
+    const frac = Math.max(0, Math.min(1, elapsed / interval));
+    // Offset goes from full circumference (empty) to 0 (full ring).
+    serverEls.ringFill.setAttribute("stroke-dashoffset", String(RING_CIRC * (1 - frac)));
+    const remaining = Math.max(0, (interval - elapsed) / 1000);
+    serverEls.countVal.textContent = `${remaining.toFixed(1)}s`;
+  }
   serverRingRAF = requestAnimationFrame(animateRing);
 }
 
@@ -1315,6 +1390,7 @@ function initServer() {
   tabHooks["server"] = () => {
     stopServerLoop();
     serverEls = null; // rebuild scaffold fresh each time the tab is shown
+    serverView = null; // unknown until the first poll resolves (dashboard/offline)
     netPrev = null; // reset throughput baseline
     // Reset the rolling sparkline windows so a fresh visit starts empty.
     cpuHist = [];

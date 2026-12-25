@@ -949,6 +949,61 @@ button.btn:hover,
   font-variant-numeric: tabular-nums;
 }
 
+/* ---- offline screen: shown when /api/server-info is unreachable ---- */
+/* Replaces the whole dashboard with a single large "OFFLINE" word on the dark
+   surface. The accent is muted here (an offline/disconnected state is not a
+   healthy green bar), and the word breathes slowly to signal the tab is still
+   retrying in the background. No live ring/countdown exist in this view. */
+.srv-offline {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 0.75rem;
+  min-height: 60vh;
+  text-align: center;
+  padding: 2rem 1rem;
+}
+.srv-offline-word {
+  font-family: var(--mono);
+  font-weight: 700;
+  font-size: clamp(3.5rem, 16vw, 11rem);
+  line-height: 1;
+  letter-spacing: 0.12em;
+  /* Muted accent: readable as a disconnected state, not a healthy reading. */
+  color: color-mix(in srgb, var(--accent) 55%, var(--muted));
+  text-shadow: 0 0 28px color-mix(in srgb, var(--accent) 22%, transparent);
+  animation: srv-offline-breathe 2.4s ease-in-out infinite;
+}
+.srv-offline-status {
+  display: flex;
+  align-items: center;
+  gap: 0.5rem;
+}
+.srv-offline-dot {
+  width: 0.5rem;
+  height: 0.5rem;
+  border-radius: 50%;
+  background: var(--accent);
+  flex: 0 0 auto;
+  animation: srv-offline-breathe 2.4s ease-in-out infinite;
+}
+.srv-offline-note {
+  color: var(--muted);
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}
+@keyframes srv-offline-breathe {
+  0%, 100% { opacity: 0.45; }
+  50% { opacity: 1; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .srv-offline-word,
+  .srv-offline-dot { animation: none; }
+}
+
 /* ---- CPU detail: one meta line, then the balanced per-core matrix ---- */
 .cpu-meta {
   display: flex;
