@@ -700,6 +700,53 @@ function stat(label, value, sub, percent) {
   return el("div", { class: "stat" }, children);
 }
 
+// ---------------------------------------------------------------------------
+// In-place stat tiles.
+//
+// The server-info sections refresh ~once per second. Re-creating the tile DOM
+// every cycle replayed each tile's CSS transitions (e.g. `.stat` border-color)
+// and forced repaints, which showed up as a green border flicker. To avoid
+// that, a tile is built ONCE and later refreshes only mutate its dynamic
+// text/bar-width via the setters returned here. The tile's structure (whether
+// it carries a sub line / a bar) is fixed at build time by passing the flags;
+// callers that always supply a sub or percent must say so up front.
+// ---------------------------------------------------------------------------
+function makeStatTile(label, opts = {}) {
+  const valueEl = el("div", { class: "stat-value", text: "" });
+  const children = [
+    el("div", { class: "stat-label", text: label }),
+    valueEl,
+  ];
+  let subEl = null;
+  if (opts.sub) {
+    subEl = el("div", { class: "stat-sub", text: "" });
+    children.push(subEl);
+  }
+  let barSpan = null;
+  if (opts.bar) {
+    const bar = el("div", { class: "bar" }, [el("span", {})]);
+    barSpan = bar.firstChild;
+    children.push(bar);
+  }
+  let metaEl = null;
+  if (opts.meta) {
+    metaEl = el("div", { class: "stat-meta", text: "" });
+    children.push(metaEl);
+  }
+  const node = el("div", { class: "stat" }, children);
+  return {
+    node,
+    set(value, sub, percent, meta) {
+      if (value != null) valueEl.textContent = value;
+      if (subEl && sub != null) subEl.textContent = sub;
+      if (barSpan && typeof percent === "number") {
+        barSpan.style.width = `${Math.max(0, Math.min(100, percent))}%`;
+      }
+      if (metaEl && meta != null) metaEl.textContent = meta;
+    },
+  };
+}
+
 function section(title, body) {
   return el("div", { class: "srv-section" }, [
     el("div", { class: "srv-section-title", text: title }),
@@ -783,101 +830,170 @@ function buildServerScaffold(root) {
 
 let serverEls = null; // cached scaffold references for the current panel
 
+// Each render* function builds its tile DOM ONCE (first call, caching the
+// mutable setters on the section cache stashed on `serverEls`) and on every
+// later refresh only writes new values in place. This avoids tearing down and
+// recreating `.stat` / `.core` / disk / iface nodes each cycle, which was what
+// replayed the CSS border-color transitions and caused the green flicker.
+
 function renderCpu(body, cpu) {
-  body.textContent = "";
-  const grid = el("div", { class: "srv-grid" });
+  let c = serverEls.cpu;
+  const cores = Array.isArray(cpu.per_core) ? cpu.per_core : [];
+  const hasFreq = typeof cpu.freq_mhz === "number" && cpu.freq_mhz > 0;
+
+  // (Re)build the stable structure only on first render or when a structural
+  // aspect changed (core count, or whether the optional frequency tile shows).
+  if (!c || c.coreCount !== cores.length || c.hasFreq !== hasFreq) {
+    body.textContent = "";
+    const grid = el("div", { class: "srv-grid" });
+    const usage = makeStatTile("CPU usage", { bar: true });
+    const count = makeStatTile("Cores", { sub: true });
+    grid.appendChild(usage.node);
+    grid.appendChild(count.node);
+    let freq = null;
+    if (hasFreq) {
+      freq = makeStatTile("Frequency", { sub: true });
+      grid.appendChild(freq.node);
+    }
+    body.appendChild(grid);
+
+    const coreTiles = [];
+    if (cores.length) {
+      const wrap = el("div", { class: "srv-cores" });
+      cores.forEach((_, i) => {
+        const pctEl = el("span", { class: "core-pct", text: "" });
+        const bar = el("div", { class: "bar" }, [el("span", {})]);
+        wrap.appendChild(el("div", { class: "core" }, [
+          el("div", { class: "core-head" }, [
+            el("span", { class: "core-id", text: `c${i}` }),
+            pctEl,
+          ]),
+          bar,
+        ]));
+        coreTiles.push({ pctEl, barSpan: bar.firstChild });
+      });
+      body.appendChild(wrap);
+    }
+    c = serverEls.cpu = {
+      coreCount: cores.length, hasFreq, usage, count, freq, coreTiles,
+    };
+  }
 
   const pct = Number(cpu.percent) || 0;
-  grid.appendChild(stat("CPU usage", `${pct.toFixed(1)}%`, null, pct));
+  c.usage.set(`${pct.toFixed(1)}%`, null, pct);
 
   const logical = cpu.count_logical;
   const physical = cpu.count_physical;
-  grid.appendChild(stat(
-    "Cores",
+  c.count.set(
     `${physical != null ? physical : "?"} / ${logical != null ? logical : "?"}`,
     "physical / logical",
-  ));
+  );
 
-  if (typeof cpu.freq_mhz === "number" && cpu.freq_mhz > 0) {
-    grid.appendChild(stat("Frequency", `${(cpu.freq_mhz / 1000).toFixed(2)} GHz`,
-      `${Math.round(cpu.freq_mhz)} MHz`));
+  if (c.freq) {
+    c.freq.set(`${(cpu.freq_mhz / 1000).toFixed(2)} GHz`, `${Math.round(cpu.freq_mhz)} MHz`);
   }
-  body.appendChild(grid);
 
-  // Per-core mini bars: one per logical core.
-  const cores = Array.isArray(cpu.per_core) ? cpu.per_core : [];
-  if (cores.length) {
-    const wrap = el("div", { class: "srv-cores" });
-    cores.forEach((v, i) => {
-      const cp = Number(v) || 0;
-      const bar = el("div", { class: "bar" }, [el("span", {})]);
-      bar.firstChild.style.width = `${Math.max(0, Math.min(100, cp))}%`;
-      wrap.appendChild(el("div", { class: "core" }, [
-        el("div", { class: "core-head" }, [
-          el("span", { class: "core-id", text: `c${i}` }),
-          el("span", { class: "core-pct", text: `${cp.toFixed(0)}%` }),
-        ]),
-        bar,
-      ]));
-    });
-    body.appendChild(wrap);
-  }
+  cores.forEach((v, i) => {
+    const t = c.coreTiles[i];
+    if (!t) return;
+    const cp = Number(v) || 0;
+    t.pctEl.textContent = `${cp.toFixed(0)}%`;
+    t.barSpan.style.width = `${Math.max(0, Math.min(100, cp))}%`;
+  });
 }
 
 function renderMemory(body, mem) {
-  body.textContent = "";
+  let c = serverEls.mem;
+  if (!c) {
+    body.textContent = "";
+    const ram = makeStatTile("RAM", { sub: true, bar: true });
+    const swap = makeStatTile("Swap", { sub: true, bar: true });
+    body.appendChild(ram.node);
+    body.appendChild(swap.node);
+    c = serverEls.mem = { ram, swap };
+  }
+
   const vpct = Number(mem.percent) || 0;
-  body.appendChild(stat(
-    "RAM",
+  c.ram.set(
     `${fmtBytes(mem.used)} / ${fmtBytes(mem.total)}`,
     `${vpct.toFixed(1)}% used  \u00b7  ${fmtBytes(mem.available)} available`,
     vpct,
-  ));
+  );
   const swap = mem.swap || {};
   const spct = Number(swap.percent) || 0;
-  body.appendChild(stat(
-    "Swap",
+  c.swap.set(
     `${fmtBytes(swap.used)} / ${fmtBytes(swap.total)}`,
     `${spct.toFixed(1)}% used`,
     spct,
-  ));
+  );
 }
 
 function renderDisks(body, disks, diskIo) {
-  body.textContent = "";
-  (Array.isArray(disks) ? disks : []).forEach((dk) => {
+  const list = Array.isArray(disks) ? disks : [];
+  const hasIo = !!(diskIo && typeof diskIo === "object");
+  // Disks could in principle come and go; rebuild only when the membership
+  // (ordered mount/device keys, plus whether a disk-I/O tile is present)
+  // actually changes. Steady-state refreshes update values in place.
+  const key = list.map((dk) => dk.mountpoint || dk.device || "disk").join("\u0000") + `|io:${hasIo}`;
+
+  let c = serverEls.disks;
+  if (!c || c.key !== key) {
+    body.textContent = "";
+    const tiles = list.map((dk) => {
+      const t = makeStatTile(dk.mountpoint || dk.device || "disk", { sub: true, bar: true, meta: true });
+      body.appendChild(t.node);
+      return t;
+    });
+    let io = null;
+    if (hasIo) {
+      io = makeStatTile("Disk I/O", { sub: true });
+      body.appendChild(io.node);
+    }
+    c = serverEls.disks = { key, tiles, io };
+  }
+
+  list.forEach((dk, i) => {
     const pct = Number(dk.percent) || 0;
-    const tile = stat(
-      dk.mountpoint || dk.device || "disk",
+    c.tiles[i].set(
       `${fmtBytes(dk.used)} / ${fmtBytes(dk.total)}`,
       `${pct.toFixed(1)}% used  \u00b7  ${fmtBytes(dk.free)} free`,
       pct,
+      `${dk.device || ""}  ${dk.fstype || ""}`.trim(),
     );
-    const meta = el("div", { class: "stat-meta",
-      text: `${dk.device || ""}  ${dk.fstype || ""}`.trim() });
-    tile.appendChild(meta);
-    body.appendChild(tile);
   });
 
-  if (diskIo && typeof diskIo === "object") {
-    body.appendChild(stat(
-      "Disk I/O",
+  if (c.io) {
+    c.io.set(
       `\u2191 ${fmtBytes(diskIo.write_bytes)}  \u2193 ${fmtBytes(diskIo.read_bytes)}`,
       `${diskIo.write_count} writes  \u00b7  ${diskIo.read_count} reads`,
-    ));
+    );
   }
 }
 
 function renderNetwork(body, netIo, netAddrs) {
-  body.textContent = "";
-  const grid = el("div", { class: "srv-grid" });
   const io = netIo || {};
+  const ifaces = netAddrs && typeof netAddrs === "object" ? netAddrs : {};
+  const names = Object.keys(ifaces);
+  // Interface set membership key: names plus their per-address count, so a
+  // changed interface list rebuilds that block; steady state updates in place.
+  const ifaceKey = names.map((n) => `${n}:${(ifaces[n] || []).length}`).join("\u0000");
 
-  grid.appendChild(stat(
-    "Transferred",
+  let c = serverEls.net;
+  if (!c) {
+    body.textContent = "";
+    const grid = el("div", { class: "srv-grid" });
+    const transferred = makeStatTile("Transferred", { sub: true });
+    const throughput = makeStatTile("Throughput", { sub: true });
+    grid.appendChild(transferred.node);
+    grid.appendChild(throughput.node);
+    body.appendChild(grid);
+    c = serverEls.net = { transferred, throughput, ifaceKey: null, ifaceWrap: null };
+  }
+
+  c.transferred.set(
     `\u2191 ${fmtBytes(io.bytes_sent)}  \u2193 ${fmtBytes(io.bytes_recv)}`,
     `${io.packets_sent != null ? io.packets_sent : "?"} pkts sent  \u00b7  ${io.packets_recv != null ? io.packets_recv : "?"} pkts recv`,
-  ));
+  );
 
   // Throughput: rate of change of counters between successive refreshes.
   const now = performance.now();
@@ -888,40 +1004,53 @@ function renderNetwork(body, netIo, netAddrs) {
     upRate = Math.max(0, (io.bytes_sent - netPrev.bytes_sent) / dt);
     downRate = Math.max(0, (io.bytes_recv - netPrev.bytes_recv) / dt);
   }
-  grid.appendChild(stat(
-    "Throughput",
+  c.throughput.set(
     upRate == null
       ? "\u2191 n/a  \u2193 n/a"
       : `\u2191 ${fmtRate(upRate)}  \u2193 ${fmtRate(downRate)}`,
     "rate since last refresh",
-  ));
+  );
   if (netIo) {
     netPrev = { bytes_sent: io.bytes_sent, bytes_recv: io.bytes_recv, t: now };
   }
-  body.appendChild(grid);
 
-  // Interface addresses, when the payload carries them.
-  const ifaces = netAddrs && typeof netAddrs === "object" ? netAddrs : {};
-  const names = Object.keys(ifaces);
-  if (names.length) {
-    const wrap = el("div", { class: "srv-ifaces" });
-    names.forEach((name) => {
-      const rows = (ifaces[name] || []).map((a) =>
-        el("div", { class: "iface-addr" }, [
-          el("span", { class: "fam", text: a.family || "" }),
-          el("span", { class: "adr", text: a.address || "" }),
+  // Interface addresses: rebuild the block only when the membership changed.
+  // Addresses are static per interface, so there is nothing to update in place
+  // when the key is unchanged (the existing nodes stay untouched -> no flicker).
+  if (c.ifaceKey !== ifaceKey) {
+    if (c.ifaceWrap) { c.ifaceWrap.remove(); c.ifaceWrap = null; }
+    if (names.length) {
+      const wrap = el("div", { class: "srv-ifaces" });
+      names.forEach((name) => {
+        const rows = (ifaces[name] || []).map((a) =>
+          el("div", { class: "iface-addr" }, [
+            el("span", { class: "fam", text: a.family || "" }),
+            el("span", { class: "adr", text: a.address || "" }),
+          ]));
+        wrap.appendChild(el("div", { class: "iface" }, [
+          el("div", { class: "iface-name", text: name }),
+          ...rows,
         ]));
-      wrap.appendChild(el("div", { class: "iface" }, [
-        el("div", { class: "iface-name", text: name }),
-        ...rows,
-      ]));
-    });
-    body.appendChild(wrap);
+      });
+      body.appendChild(wrap);
+      c.ifaceWrap = wrap;
+    }
+    c.ifaceKey = ifaceKey;
   }
 }
 
 function renderSystem(body, d) {
-  body.textContent = "";
+  let c = serverEls.sys;
+  if (!c) {
+    body.textContent = "";
+    const uptime = makeStatTile("Uptime");
+    const boot = makeStatTile("Boot time");
+    const procs = makeStatTile("Processes");
+    const load = makeStatTile("load avg (1m / 5m / 15m)");
+    [uptime, boot, procs, load].forEach((t) => body.appendChild(t.node));
+    c = serverEls.sys = { uptime, boot, procs, load };
+  }
+
   const load = Array.isArray(d.load_average)
     ? d.load_average.map((x) => Number(x).toFixed(2)).join("  /  ")
     : "n/a";
@@ -929,10 +1058,10 @@ function renderSystem(body, d) {
     ? new Date(d.boot_time * 1000).toLocaleString()
     : "n/a";
 
-  body.appendChild(stat("Uptime", fmtDuration(d.uptime_seconds)));
-  body.appendChild(stat("Boot time", bootDate));
-  body.appendChild(stat("Processes", d.processes != null ? String(d.processes) : "n/a"));
-  body.appendChild(stat("load avg (1m / 5m / 15m)", load));
+  c.uptime.set(fmtDuration(d.uptime_seconds));
+  c.boot.set(bootDate);
+  c.procs.set(d.processes != null ? String(d.processes) : "n/a");
+  c.load.set(load);
 }
 
 async function refreshServerInfo() {
