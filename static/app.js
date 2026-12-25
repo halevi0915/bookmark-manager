@@ -124,6 +124,10 @@ function showTab(name) {
   $$(".panel").forEach((p) => {
     p.hidden = p.dataset.panel !== name;
   });
+  // The Server ring/countdown is a Server-tab-only animation. Leaving the tab
+  // stops it (the global heartbeat keeps running for connState); showing the
+  // Server tab restarts it via tabHooks.server below.
+  if (name !== "server") stopServerRing();
   if (tabHooks[name]) tabHooks[name]();
 }
 
@@ -680,7 +684,8 @@ function initBoard() {
 }
 
 // ===========================================================================
-// Server info: dense read-only host dashboard (psutil payload; poll visible)
+// Server info: dense read-only host dashboard (psutil payload; rendered from
+// the global heartbeat while the Server tab is visible)
 // ===========================================================================
 
 // Single tunable default. FEAT-004 may override at runtime via a settings
@@ -693,7 +698,6 @@ function serverRefreshMs() {
   return Number.isFinite(v) && v >= 100 ? v : SERVER_REFRESH_MS;
 }
 
-let serverTimer = null; // schedules the next fetch
 let serverRingRAF = null; // animation frame for the fill ring
 let serverCycleStart = 0; // timestamp the current refresh cycle began
 let netPrev = null; // { bytes_sent, bytes_recv, t } from the previous sample
@@ -1347,27 +1351,19 @@ function showServerOffline(root) {
   serverView = "offline";
 }
 
-async function refreshServerInfo() {
-  const root = $("#server-info");
-  if (!root) return;
+// True only while the Server panel is the active (visible) tab. The global
+// heartbeat uses this to decide whether to do the dashboard DOM work: the poll
+// and connState update happen every tick regardless, but the in-place renders
+// (and the offline SCREEN) only run when the user is actually looking at them.
+function serverPanelVisible() {
+  const panel = $('.panel[data-panel="server"]');
+  return !!panel && !panel.hidden;
+}
 
-  let d;
-  try {
-    d = await fetchServerInfo();
-  } catch {
-    // Network error, non-2xx, or timeout -> show (or keep) the offline screen.
-    showServerOffline(root);
-    return;
-  }
-
-  // Successful poll -> publish the shared online state (no-op when unchanged).
-  setConnState("online");
-
-  // Reconnected (or first successful poll). Rebuild the live dashboard scaffold
-  // exactly once on the offline->online transition, then fall through to the
-  // normal in-place updates. Reset the throughput baseline and sparkline
-  // windows the same way tabHooks.server does, so the first post-reconnect
-  // sample cannot produce a garbage throughput spike or a stale history line.
+// Render the latest payload into the live dashboard. Only called when the
+// Server panel is visible. Rebuilds the scaffold exactly once on the
+// offline->online transition (or first render), then patches values in place.
+function renderServerDashboard(root, d) {
   if (serverView !== "dashboard" || !serverEls || !root.firstChild) {
     serverEls = buildServerScaffold(root);
     serverView = "dashboard";
@@ -1391,11 +1387,48 @@ async function refreshServerInfo() {
   renderSystem(e.sysBody, d);
 }
 
+// One heartbeat tick: fetch /api/server-info and drive the shared connState.
+// This is the SINGLE poller for the whole app (see the heartbeat loop below).
+// On success it publishes "online"; on any failure (network error, non-2xx,
+// timeout) it publishes "offline". connState therefore stays fresh on EVERY
+// tab, not just Server. When the Server panel is visible it additionally feeds
+// the payload into the live dashboard render (or, on failure, the OFFLINE
+// screen); when it is not visible it skips all that DOM work. The latest good
+// payload is cached so showing the Server tab can paint immediately.
+let lastServerPayload = null; // most recent successful /api/server-info payload
+
+async function heartbeatPoll() {
+  const root = $("#server-info");
+  const visible = serverPanelVisible();
+
+  let d;
+  try {
+    d = await fetchServerInfo();
+  } catch {
+    // Network error, non-2xx, or timeout. Publish offline (no-op when already
+    // offline) for every tab. Only touch the Server DOM when it is visible.
+    if (visible && root) {
+      showServerOffline(root);
+    } else {
+      setConnState("offline");
+    }
+    return;
+  }
+
+  lastServerPayload = d;
+  // Successful poll -> publish the shared online state (no-op when unchanged).
+  setConnState("online");
+  // Dashboard DOM work only when the user is on the Server tab.
+  if (visible && root) renderServerDashboard(root, d);
+}
+
 // Smoothly advance the fill ring + numeric countdown toward the next refresh.
-// The loop keeps running regardless of view: while offline the ring scaffold
-// is absent (serverEls is null), so we simply skip the ring update and keep
-// requesting frames, which lets the ring resume cleanly once the dashboard is
-// rebuilt on reconnect. The loop is torn down only by stopServerLoop().
+// Only runs while the Server panel is visible (started/stopped by the tab
+// hooks). It animates against serverCycleStart, which the heartbeat stamps at
+// the start of every tick, so the ring/countdown stay in sync with the single
+// global cadence. If the dashboard scaffold isn't present yet (serverEls null,
+// e.g. offline screen showing) it simply skips the ring update and keeps
+// requesting frames, resuming cleanly once the dashboard is rebuilt.
 function animateRing() {
   if (serverEls && serverEls.ringFill) {
     const interval = serverRefreshMs();
@@ -1409,45 +1442,104 @@ function animateRing() {
   serverRingRAF = requestAnimationFrame(animateRing);
 }
 
-function stopServerLoop() {
-  if (serverTimer) { clearTimeout(serverTimer); serverTimer = null; }
+// Start/stop the ring+countdown animation. The ring is a Server-tab-only
+// affordance, so it runs only while that panel is visible; the heartbeat poll
+// keeps running regardless.
+function startServerRing() {
+  if (serverRingRAF) return;
+  serverRingRAF = requestAnimationFrame(animateRing);
+}
+function stopServerRing() {
   if (serverRingRAF) { cancelAnimationFrame(serverRingRAF); serverRingRAF = null; }
 }
 
-function serverTick() {
-  const panel = $('.panel[data-panel="server"]');
-  if (!panel || panel.hidden) { stopServerLoop(); return; }
+// ---------------------------------------------------------------------------
+// Global heartbeat: the single always-on poll loop.
+//
+// Runs for the life of the page across ALL tabs. Each tick stamps the cycle
+// start (so the Server ring stays in sync), polls /api/server-info once via
+// heartbeatPoll (which drives connState app-wide and renders the Server
+// dashboard only when that panel is visible), then self-reschedules
+// serverRefreshMs() later. Self-rescheduling setTimeout (not setInterval)
+// means a slow/timed-out fetch can never overlap the next one, and an interval
+// change from Settings is picked up on the very next tick. Continues polling
+// while OFFLINE too, which is how recovery is detected.
+
+// Sentinel so a reschedule that resolves after stopHeartbeat() doesn't revive
+// the loop. Distinguishable from null (never started) and a timer id.
+const STOPPED = Symbol("heartbeat-stopped");
+let heartbeatTimer = null;
+
+function heartbeatTick() {
   serverCycleStart = performance.now();
-  refreshServerInfo();
-  serverTimer = setTimeout(serverTick, serverRefreshMs());
+  // Chain the reschedule off the poll's completion so a slow fetch can't cause
+  // overlapping requests; the next tick fires serverRefreshMs() AFTER this one
+  // settles.
+  heartbeatPoll().finally(() => {
+    // Guard against a stop (page hidden / teardown) that happened mid-fetch.
+    if (heartbeatTimer === STOPPED) return;
+    heartbeatTimer = setTimeout(heartbeatTick, serverRefreshMs());
+  });
 }
 
-// Restart the poll/ring loop so a refresh-interval change applies promptly
-// instead of waiting out the already-scheduled (old-interval) tick. No-op
-// when the Server tab isn't the active panel.
-function restartServerLoop() {
-  const panel = $('.panel[data-panel="server"]');
-  if (!panel || panel.hidden) return;
-  stopServerLoop();
-  serverCycleStart = performance.now();
-  serverTick();
-  animateRing();
+function startHeartbeat() {
+  if (heartbeatTimer && heartbeatTimer !== STOPPED) return; // already running
+  heartbeatTimer = null;
+  heartbeatTick(); // immediate poll, then self-reschedules
+}
+
+function stopHeartbeat() {
+  if (heartbeatTimer && heartbeatTimer !== STOPPED) clearTimeout(heartbeatTimer);
+  heartbeatTimer = STOPPED;
+}
+
+// Restart the heartbeat so a refresh-interval change from Settings applies
+// promptly instead of waiting out the already-scheduled (old-interval) tick.
+function restartHeartbeat() {
+  stopHeartbeat();
+  startHeartbeat();
+}
+
+// Page Visibility: when the whole browser tab is backgrounded there is no point
+// polling, so pause the heartbeat; on return, fire an immediate poll so
+// connState (and the Server dashboard, if visible) is fresh right away.
+function initHeartbeatVisibility() {
+  document.addEventListener("visibilitychange", () => {
+    if (document.hidden) {
+      stopHeartbeat();
+    } else {
+      restartHeartbeat(); // startHeartbeat does an immediate poll
+    }
+  });
 }
 
 function initServer() {
   tabHooks["server"] = () => {
-    stopServerLoop();
+    // The heartbeat keeps running for connState; here we only (re)prime the
+    // Server-tab DOM + animation. Reset scaffold/history so a fresh visit
+    // starts clean and the first post-show throughput sample can't spike.
     serverEls = null; // rebuild scaffold fresh each time the tab is shown
-    serverView = null; // unknown until the first poll resolves (dashboard/offline)
+    serverView = null; // unknown until a poll paints (dashboard/offline)
     netPrev = null; // reset throughput baseline
     // Reset the rolling sparkline windows so a fresh visit starts empty.
     cpuHist = [];
     memHist = [];
     netUpHist = [];
     netDownHist = [];
+    // Paint immediately from the latest cached payload if we have one, so the
+    // user doesn't stare at a blank panel for up to a full interval; otherwise
+    // reflect a known-offline state right away.
+    const root = $("#server-info");
+    if (root) {
+      if (connState === "offline") {
+        showServerOffline(root);
+      } else if (lastServerPayload) {
+        renderServerDashboard(root, lastServerPayload);
+      }
+    }
+    restartHeartbeat(); // immediate fresh poll aligned to this show
     serverCycleStart = performance.now();
-    serverTick();
-    animateRing();
+    startServerRing();
   };
 }
 
@@ -1632,8 +1724,9 @@ function initSettings() {
       refresh.value = v;
       window.__settings = Object.assign({}, window.__settings, { serverRefreshMs: v });
       saveSettings({ serverRefreshMs: v });
-      // Apply the new cadence immediately if the Server tab is live.
-      restartServerLoop();
+      // Apply the new cadence immediately to the always-on heartbeat so the
+      // next tick (on every tab) uses the new interval.
+      restartHeartbeat();
     });
   }
 
@@ -1721,6 +1814,14 @@ async function init() {
   initServer();
   initSettings();
   showTab("welcome");
+
+  // Start the always-on global heartbeat. It polls /api/server-info on the
+  // refresh interval across ALL tabs and drives the shared connState, so the
+  // Welcome indicator and Settings export gating stay live everywhere. The
+  // first poll fires immediately so connState resolves from "unknown" fast
+  // instead of waiting a full interval.
+  initHeartbeatVisibility();
+  startHeartbeat();
 }
 
 if (document.readyState === "loading") {
