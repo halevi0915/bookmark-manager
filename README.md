@@ -20,9 +20,12 @@ Tabs: **Welcome**, **Bookmarks**, **Board**, **Server**, **Settings**.
   with native HTML5 drag and drop (no library) and the board autosaves.
 - **Server**: a dense live host dashboard via `psutil` reporting REAL HOST stats
   (per-core CPU, memory and swap, all disks, network I/O, load average, uptime,
-  hostname and platform) when the app runs directly on the host. A refresh ring
-  with a countdown auto-refreshes about once a second. These are read-only
-  metrics; there is no shell or command execution.
+  hostname and platform). It reports the real host both when the app runs
+  directly on the host and when it runs via `docker compose` (the compose file
+  mounts the host `/proc`, `/sys`, and `/` read-only and shares the host PID and
+  network namespaces - see the Docker section). A refresh ring with a countdown
+  auto-refreshes about once a second. These are read-only metrics; there is no
+  shell or command execution.
 - **Settings**: export / import of all state, plus a few real, applied controls:
   accent color, server refresh interval, and the boot-animation toggle.
 
@@ -123,21 +126,31 @@ Then from your laptop (also on the tailnet) open `http://100.x.y.z:8000`,
 substituting your server's Tailscale IP. Bind the Tailscale interface, not a
 public one. See Security / Exposure below.
 
-### Run with Docker (reference only)
+### Run with Docker
 
 ```bash
 docker compose up --build
 ```
 
-Then open http://127.0.0.1:8000. State persists to `./data/state.json` on the
-host via the mounted `./data` volume.
+This is a real run method, not a reference-only one: `docker compose` yields
+REAL host metrics for `/api/server-info` while staying in Docker. The compose
+file makes that work by:
 
-This path is kept for reference. A container does not see the real host, so
-`/api/server-info` reports the container's view rather than true host metrics
-unless you additionally bind the host `/proc` and grant privileges. The
-container binds `0.0.0.0` (overriding the host-run default of `127.0.0.1`) so it
-is reachable from outside the container; keep that behind Tailscale, never on a
-public interface.
+- **Host mounts (read-only):** `/proc:/host/proc:ro`, `/sys:/host/sys:ro`, and
+  `/:/host/root:ro`, alongside the persistent `./data:/app/data` state volume.
+- **Env vars:** `HOST_PROC=/host/proc` and `HOST_ROOT=/host/root` point the app
+  at the mounted host paths; `DATA_FILE=/app/data/state.json` keeps state on the
+  `./data` volume.
+- **`pid: host`:** shares the host PID namespace so process and boot metrics
+  reflect the host.
+- **`network_mode: host`:** shares the host network namespace, so the app binds
+  the host's interfaces directly.
+
+There is no `ports:` mapping because host networking ignores it. With host
+networking the app is reachable at the host's Tailscale IP on the app port
+(8000). State persists to `./data/state.json` on the host via the `./data`
+volume. Keep this behind Tailscale / the host firewall, never on a public
+interface. See Security / Exposure below.
 
 ## Security / Exposure
 
@@ -158,6 +171,15 @@ Read this before exposing the app anywhere.
 - **No shell execution surface.** The previously-planned arbitrary command
   runner was removed at the user's request. There is no endpoint that executes
   commands; `/api/server-info` only reads host metrics.
+- **Docker host access is broad READ visibility.** Running via `docker compose`
+  mounts the host `/proc`, `/sys`, and `/` read-only and shares the host PID and
+  network namespaces. This gives the container broad read visibility into the
+  host (processes, filesystem metadata, network interfaces). This is acceptable
+  for a single-user Tailscale-only box and is exactly what host-monitoring tools
+  (netdata, glances, node_exporter) require to report real host metrics. It is
+  read-only host visibility, not host write access, and does not change the
+  statements above: there is still no authentication, no URL validation, and no
+  shell execution, and Tailscale remains the only boundary.
 
 ## Project structure
 
@@ -174,8 +196,8 @@ bookmark-manager/
 ├── data/
 │   └── state.json       # created at runtime; the single consolidated state file
 ├── requirements.txt
-├── Dockerfile           # reference only
-└── docker-compose.yml   # reference only
+├── Dockerfile           # container image (CMD runs uvicorn on 0.0.0.0:8000)
+└── docker-compose.yml   # real run method: host mounts + pid/network host
 ```
 
 ## Endpoints

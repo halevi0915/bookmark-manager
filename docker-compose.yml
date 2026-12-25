@@ -1,13 +1,31 @@
-# Reference only. Running on the host is the intended deployment because a
-# container does not see real host metrics for /api/server-info. See README.
+# Real run method for host metrics. This compose file gives the container REAL
+# host stats for /api/server-info by mounting the host /proc, /sys, and / read
+# only, sharing the host PID namespace, and sharing the host network namespace.
+# The app binds directly on the host network (behind Tailscale / the host
+# firewall) rather than on a container-private network. This is no longer a
+# reference-only file - it is the intended Docker deployment.
 services:
   app:
     build: .
     container_name: bookmark-manager
-    ports:
-      - "8000:8000"
+    # Read-only host mounts so psutil (driven by HOST_PROC/HOST_ROOT) reports the
+    # real host, plus the persistent state volume.
     volumes:
+      - /proc:/host/proc:ro
+      - /sys:/host/sys:ro
+      - /:/host/root:ro
       - ./data:/app/data
+    # HOST_PROC/HOST_ROOT point the FEAT-001 code at the mounted host paths;
+    # DATA_FILE keeps state on the ./data volume.
     environment:
+      - HOST_PROC=/host/proc
+      - HOST_ROOT=/host/root
       - DATA_FILE=/app/data/state.json
+    # Share the host PID namespace so process/boot metrics reflect the host.
+    pid: "host"
+    # Share the host network namespace. With host networking the app binds the
+    # host's interfaces directly (including Tailscale) and is reachable at the
+    # host's Tailscale IP on the app port. A ports: mapping is intentionally
+    # omitted because host networking ignores it.
+    network_mode: "host"
     restart: unless-stopped
