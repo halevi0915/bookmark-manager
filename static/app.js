@@ -58,12 +58,16 @@ function runBoot(enabled) {
   const overlay = $("#boot-overlay");
   if (!overlay) { parkLogo(); return; }
 
-  // Skipped by default / disabled: no animation, just park the mark.
+  // Skipped by default / disabled: the overlay stays hidden (it ships with
+  // the `hidden` class in the markup, so nothing flashes), just park the mark.
   if (!enabled) {
     overlay.classList.add("hidden");
     parkLogo();
     return;
   }
+
+  // Enabled: reveal the overlay (it is hidden by default in the markup).
+  overlay.classList.remove("hidden");
 
   let dismissed = false;
   const dismiss = () => {
@@ -327,17 +331,28 @@ function cardEl(card) {
     dataset: { cardId: card.id },
   }, [nameEl]);
 
+  // Suppress the trailing synthetic click that fires after a drag released on
+  // the origin card. `dragend` clears the `dragging` class before that click,
+  // so the class check alone isn't enough; this short-lived flag covers it.
+  let wasDragging = false;
+
   // Native HTML5 drag-and-drop source.
   node.addEventListener("dragstart", (e) => {
     e.dataTransfer.setData("text/plain", card.id);
     e.dataTransfer.effectAllowed = "move";
     node.classList.add("dragging");
+    wasDragging = true;
   });
-  node.addEventListener("dragend", () => node.classList.remove("dragging"));
+  node.addEventListener("dragend", () => {
+    node.classList.remove("dragging");
+    // Clear after the current task so the click fired by this same drag is
+    // still suppressed, but later genuine clicks open the detail view.
+    setTimeout(() => { wasDragging = false; }, 0);
+  });
 
   // Click opens the Jira-like detail view (editable title + description).
   node.addEventListener("click", () => {
-    if (node.classList.contains("dragging")) return;
+    if (node.classList.contains("dragging") || wasDragging) return;
     openCardDetail(card);
   });
 
@@ -902,6 +917,18 @@ function serverTick() {
   serverTimer = setTimeout(serverTick, serverRefreshMs());
 }
 
+// Restart the poll/ring loop so a refresh-interval change applies promptly
+// instead of waiting out the already-scheduled (old-interval) tick. No-op
+// when the Server tab isn't the active panel.
+function restartServerLoop() {
+  const panel = $('.panel[data-panel="server"]');
+  if (!panel || panel.hidden) return;
+  stopServerLoop();
+  serverCycleStart = performance.now();
+  serverTick();
+  animateRing();
+}
+
 function initServer() {
   tabHooks["server"] = () => {
     stopServerLoop();
@@ -1094,6 +1121,8 @@ function initSettings() {
       refresh.value = v;
       window.__settings = Object.assign({}, window.__settings, { serverRefreshMs: v });
       saveSettings({ serverRefreshMs: v });
+      // Apply the new cadence immediately if the Server tab is live.
+      restartServerLoop();
     });
   }
 

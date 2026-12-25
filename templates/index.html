@@ -11,8 +11,10 @@
 <body>
 
 <!-- Boot animation overlay: centered ring loader around the logo.
+     Hidden by default so the disabled path (the default) shows no flash;
+     app.js reveals it only when the boot animation is enabled.
      Skippable (click / key / skip button); dismissed by app.js. -->
-<div id="boot-overlay" role="status" aria-label="booting">
+<div id="boot-overlay" class="hidden" role="status" aria-label="booting">
   <div class="boot-stage">
     <span class="boot-ring" aria-hidden="true"></span>
     <span class="boot-logo">dash</span>
