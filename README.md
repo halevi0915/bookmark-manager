@@ -128,13 +128,37 @@ public one. See Security / Exposure below.
 
 ### Run with Docker
 
+There are two run modes. The Ubuntu-server mode is the primary, intended
+deployment; the local/WSL mode is an opt-in override for testing the UI.
+
+**Ubuntu server (real host metrics):**
+
 ```bash
 docker compose up --build
 ```
 
-This is a real run method, not a reference-only one: `docker compose` yields
-REAL host metrics for `/api/server-info` while staying in Docker. The compose
-file makes that work by:
+Uses `docker-compose.yml` as-is (host networking, host PID, host `/proc`,`/sys`,`/`
+mounts), so `/api/server-info` reports REAL host metrics and the app is reachable
+at the server's Tailscale IP on port 8000.
+
+**Local / WSL testing (container metrics, reachable at localhost):**
+
+```bash
+docker compose -f docker-compose.yml -f docker-compose.override.local.yml up --build
+```
+
+Reachable at `http://localhost:8000`. In this mode the Server tab shows the
+CONTAINER's own stats, not host metrics: Docker Desktop on WSL2 runs the base
+file's `network_mode: host` inside the Docker VM's network namespace, so the app
+is not reachable at `localhost:8000` and host `/proc`,`/sys`,`/` are the VM's, not
+your machine's. The override switches to bridge networking with a `8000:8000`
+port mapping and empties `HOST_PROC`/`HOST_ROOT` so the app falls back to its own
+psutil view. The override is a separate file (not `docker-compose.override.yml`)
+on purpose, so Docker does not auto-merge it into the server deployment; you must
+pass it explicitly with `-f`.
+
+The rest of this section describes the default (Ubuntu server) mode. The compose
+file makes real host metrics work by:
 
 - **Host mounts (read-only):** `/proc:/host/proc:ro`, `/sys:/host/sys:ro`, and
   `/:/host/root:ro`, alongside the persistent `./data:/app/data` state volume.
@@ -197,7 +221,8 @@ bookmark-manager/
 │   └── state.json       # created at runtime; the single consolidated state file
 ├── requirements.txt
 ├── Dockerfile           # container image (CMD runs uvicorn on 0.0.0.0:8000)
-└── docker-compose.yml   # real run method: host mounts + pid/network host
+├── docker-compose.yml   # real run method: host mounts + pid/network host
+└── docker-compose.override.local.yml  # opt-in WSL/local override: bridge + localhost:8000
 ```
 
 ## Endpoints
