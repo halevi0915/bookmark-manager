@@ -7,6 +7,8 @@ venv/
 
 # Data (personal bookmarks shouldn't be committed)
 data/*.txt
+data/*.json
+data/*.tmp
 
 # Editors / OS
 .vscode/

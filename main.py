@@ -1,6 +1,6 @@
 import json
 import os
-import uuid
+import threading
 from pathlib import Path
 from urllib.parse import urlparse
 
@@ -11,97 +11,76 @@ from fastapi.responses import RedirectResponse
 
 app = FastAPI(title="Bookmark Manager")
 
-DATA_FILE = Path(os.environ.get("DATA_FILE", "data/bookmarks.txt"))
+DATA_FILE = Path(os.environ.get("DATA_FILE", "data/state.json"))
+
+HOST = os.environ.get("APP_HOST", "127.0.0.1")
+PORT = int(os.environ.get("APP_PORT", "8000"))
 
 ALLOWED_SCHEMES = {"http", "https"}
 
 app.mount("/static", StaticFiles(directory="static"), name="static")
 templates = Jinja2Templates(directory="templates")
 
-
-def is_safe_url(url: str) -> bool:
-    """Return True only for http/https urls (scheme compared case-insensitively)."""
-    return urlparse(url).scheme.lower() in ALLOWED_SCHEMES
+_state_lock = threading.Lock()
 
 
-def load_bookmarks() -> list[dict]:
-    """Read the flat-file db. Each line is a JSON object: {id, url, name, category}.
+def default_state() -> dict:
+    """Return a fresh, fully-populated state document."""
+    return {
+        "bookmarks": [],
+        "board": {
+            "columns": [
+                {"id": "col-todo", "name": "To Do"},
+                {"id": "col-doing", "name": "Doing"},
+                {"id": "col-done", "name": "Done"},
+            ],
+            "cards": [],
+        },
+        "scratchpad": "",
+        "settings": {},
+    }
 
-    Legacy lines in the old `url|name|category` pipe format are still parsed and
-    converted, with a fresh uuid id assigned. If any line was legacy or lacked an
-    id, the file is re-saved once so ids become stable on disk.
+
+def load_state() -> dict:
+    """Read the consolidated state file.
+
+    Creates the parent directory if needed. If the file is absent or only
+    partially populated, the default state is merged in for any missing
+    top-level keys.
     """
-    if not DATA_FILE.exists():
-        return []
-    bookmarks = []
-    needs_resave = False
-    with DATA_FILE.open("r", encoding="utf-8") as f:
-        for line in f:
-            line = line.strip()
-            if not line:
-                continue
-            try:
-                obj = json.loads(line)
-            except json.JSONDecodeError:
-                obj = None
-            if isinstance(obj, dict):
-                url = obj.get("url", "")
-                if not url:
-                    # Records without a url are unusable; skip them.
-                    needs_resave = True
-                    continue
-                bookmark_id = obj.get("id")
-                if not bookmark_id:
-                    bookmark_id = uuid.uuid4().hex
-                    needs_resave = True
-                bookmarks.append(
-                    {
-                        "id": bookmark_id,
-                        "url": url,
-                        "name": obj.get("name", ""),
-                        "category": obj.get("category", ""),
-                    }
-                )
-                continue
-            # Legacy fallback: url|name|category
-            parts = line.split("|")
-            if len(parts) != 3:
-                continue
-            url, name, category = parts
-            bookmarks.append(
-                {
-                    "id": uuid.uuid4().hex,
-                    "url": url,
-                    "name": name,
-                    "category": category,
-                }
-            )
-            needs_resave = True
-    if needs_resave:
-        save_bookmarks(bookmarks)
-    return bookmarks
-
-
-def save_bookmarks(bookmarks: list[dict]) -> None:
-    """Overwrite the flat-file db, one JSON object per line (JSON Lines)."""
     DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
-    with DATA_FILE.open("w", encoding="utf-8") as f:
-        for b in bookmarks:
-            record = {
-                "id": b["id"],
-                "url": b["url"],
-                "name": b["name"],
-                "category": b["category"],
-            }
-            f.write(json.dumps(record, ensure_ascii=False) + "\n")
+    state = default_state()
+    if DATA_FILE.exists():
+        with DATA_FILE.open("r", encoding="utf-8") as f:
+            stored = json.load(f)
+        if isinstance(stored, dict):
+            for key, value in stored.items():
+                state[key] = value
+    return state
+
+
+def save_state(state: dict) -> None:
+    """Persist the full state atomically.
+
+    Writes to a temporary file in the same directory, then os.replace() into
+    place. Guarded by a lock so concurrent writers don't corrupt the file.
+    """
+    DATA_FILE.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(state, ensure_ascii=False, indent=2)
+    with _state_lock:
+        tmp = DATA_FILE.with_name(DATA_FILE.name + ".tmp")
+        with tmp.open("w", encoding="utf-8") as f:
+            f.write(payload)
+        os.replace(tmp, DATA_FILE)
 
 
 @app.get("/")
 def home(request: Request):
-    bookmarks = load_bookmarks()
+    state = load_state()
     categories: dict[str, list[dict]] = {}
-    for b in bookmarks:
-        categories.setdefault(b["category"], []).append(b)
+    for i, b in enumerate(state["bookmarks"]):
+        category = b.get("category") or "uncategorized"
+        categories.setdefault(category, []).append({**b, "id": i})
     return templates.TemplateResponse(
         request,
         "index.html",
@@ -115,7 +94,7 @@ def home(request: Request):
 
 @app.get("/bookmarks")
 def get_bookmarks():
-    return load_bookmarks()
+    return load_state()["bookmarks"]
 
 
 @app.post("/bookmarks")
@@ -124,11 +103,8 @@ def add_bookmark(
     name: str = Form(...),
     category: str = Form(...),
 ):
-    url = url.strip()
-    if not is_safe_url(url):
-        raise HTTPException(status_code=400, detail="Unsafe or unsupported URL scheme")
-    bookmarks = load_bookmarks()
-    bookmarks.append(
+    state = load_state()
+    state["bookmarks"].append(
         {
             "id": uuid.uuid4().hex,
             "url": url,
@@ -136,16 +112,21 @@ def add_bookmark(
             "category": category.strip() or "uncategorized",
         }
     )
-    save_bookmarks(bookmarks)
+    save_state(state)
     return RedirectResponse("/", status_code=303)
 
 
-@app.delete("/bookmarks/{bookmark_id}")
-def delete_bookmark(bookmark_id: str):
-    bookmarks = load_bookmarks()
-    for i, b in enumerate(bookmarks):
-        if b["id"] == bookmark_id:
-            del bookmarks[i]
-            save_bookmarks(bookmarks)
-            return {"status": "deleted"}
-    raise HTTPException(status_code=404, detail="Bookmark not found")
+@app.delete("/bookmarks/{index}")
+def delete_bookmark(index: int):
+    state = load_state()
+    if index < 0 or index >= len(state["bookmarks"]):
+        raise HTTPException(status_code=404, detail="Bookmark not found")
+    state["bookmarks"].pop(index)
+    save_state(state)
+    return {"status": "deleted"}
+
+
+if __name__ == "__main__":
+    import uvicorn
+
+    uvicorn.run(app, host=HOST, port=PORT)
