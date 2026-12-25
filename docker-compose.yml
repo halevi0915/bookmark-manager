@@ -1,3 +1,5 @@
+# Reference only. Running on the host is the intended deployment because a
+# container does not see real host metrics for /api/server-info. See README.
 services:
   app:
     build: .
@@ -7,5 +9,5 @@ services:
     volumes:
       - ./data:/app/data
     environment:
-      - DATA_FILE=/app/data/bookmarks.txt
+      - DATA_FILE=/app/data/state.json
     restart: unless-stopped
