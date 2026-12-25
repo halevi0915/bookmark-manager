@@ -7,13 +7,16 @@ RUN pip install --no-cache-dir -r requirements.txt
 
 COPY . .
 
-# Reference only. The intended deployment is running directly on the host so
-# that /api/server-info reports REAL host metrics (see README). Inside a
-# container, psutil reads the container's view, not the host, unless you bind
-# the host /proc and grant privileges.
+# Run via docker-compose.yml (see README). That compose file mounts the host
+# /proc, /sys, and / read-only and shares the host PID + network namespaces, so
+# /api/server-info reports REAL host metrics from inside this container - not
+# the container's own narrow view.
 #
-# A container must bind 0.0.0.0 to be reachable from outside itself, so this
-# overrides the APP_HOST default of 127.0.0.1 used by the host-run path.
+# Under host networking (network_mode: host) the uvicorn --host 0.0.0.0 bind is
+# expected and acceptable: it binds the host's interfaces (including Tailscale),
+# and exposure is governed by the host firewall / Tailscale, consistent with the
+# single-user Tailscale-only posture. (The host-run path keeps its own
+# APP_HOST=127.0.0.1 default; that is separate from this container entrypoint.)
 EXPOSE 8000
 
 CMD ["uvicorn", "main:app", "--host", "0.0.0.0", "--port", "8000"]
