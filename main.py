@@ -45,6 +45,11 @@ def load_bookmarks() -> list[dict]:
             except json.JSONDecodeError:
                 obj = None
             if isinstance(obj, dict):
+                url = obj.get("url", "")
+                if not url:
+                    # Records without a url are unusable; skip them.
+                    needs_resave = True
+                    continue
                 bookmark_id = obj.get("id")
                 if not bookmark_id:
                     bookmark_id = uuid.uuid4().hex
@@ -52,7 +57,7 @@ def load_bookmarks() -> list[dict]:
                 bookmarks.append(
                     {
                         "id": bookmark_id,
-                        "url": obj.get("url", ""),
+                        "url": url,
                         "name": obj.get("name", ""),
                         "category": obj.get("category", ""),
                     }
@@ -103,6 +108,7 @@ def home(request: Request):
         {
             "categories": categories,
             "category_names": sorted(categories.keys()),
+            "is_safe_url": is_safe_url,
         },
     )
 
@@ -137,8 +143,9 @@ def add_bookmark(
 @app.delete("/bookmarks/{bookmark_id}")
 def delete_bookmark(bookmark_id: str):
     bookmarks = load_bookmarks()
-    remaining = [b for b in bookmarks if b["id"] != bookmark_id]
-    if len(remaining) == len(bookmarks):
-        raise HTTPException(status_code=404, detail="Bookmark not found")
-    save_bookmarks(remaining)
-    return {"status": "deleted"}
+    for i, b in enumerate(bookmarks):
+        if b["id"] == bookmark_id:
+            del bookmarks[i]
+            save_bookmarks(bookmarks)
+            return {"status": "deleted"}
+    raise HTTPException(status_code=404, detail="Bookmark not found")
