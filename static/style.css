@@ -722,9 +722,9 @@ button.btn:hover,
 .srv-topbar {
   display: flex;
   align-items: center;
-  gap: 1rem;
-  margin-bottom: 1.25rem;
-  padding-bottom: 1rem;
+  gap: 0.9rem;
+  margin-bottom: 0.9rem;
+  padding-bottom: 0.7rem;
   border-bottom: 1px solid var(--border);
   flex-wrap: wrap;
 }
@@ -772,54 +772,199 @@ button.btn:hover,
 }
 .srv-ident-plat { color: var(--muted); font-size: 0.74rem; word-break: break-word; }
 
+/* Responsive dashboard grid.
+   Named areas pack the five sections into a dense 2D layout that fits a
+   ~1080p-height desktop with no vertical scroll. On a wide screen CPU spans
+   the full top row (it is the tallest block, holding the per-core grid) and
+   Memory / Disks / Network / System share the row below in four columns. The
+   media-query step-downs collapse to two columns, then a single stacked column
+   on narrow/mobile widths (where scrolling is acceptable). */
+.srv-layout {
+  display: grid;
+  gap: 0.8rem;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  grid-template-areas:
+    "cpu  cpu  cpu  cpu"
+    "mem  disks net  sys";
+  align-items: start;
+}
+@media (max-width: 1100px) {
+  .srv-layout {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    grid-template-areas:
+      "cpu  cpu"
+      "mem  disks"
+      "net  sys";
+  }
+}
+@media (max-width: 640px) {
+  .srv-layout {
+    grid-template-columns: minmax(0, 1fr);
+    grid-template-areas:
+      "cpu"
+      "mem"
+      "disks"
+      "net"
+      "sys";
+  }
+}
+
 /* section headings */
-.srv-section { margin-bottom: 1.5rem; }
+.srv-section { margin-bottom: 0; min-width: 0; }
 .srv-section-title {
   color: var(--muted);
-  font-size: 0.74rem;
+  font-size: 0.68rem;
   text-transform: uppercase;
   letter-spacing: 0.08em;
-  margin: 0 0 0.75rem;
-  padding-bottom: 0.35rem;
+  margin: 0 0 0.5rem;
+  padding-bottom: 0.25rem;
   border-bottom: 1px solid var(--border);
 }
 
-/* grid of stat tiles */
+/* grid of stat tiles (compact; tiles can get small without crushing) */
 .srv-grid {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(220px, 1fr));
-  gap: 0.9rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 150px), 1fr));
+  gap: 0.6rem;
 }
 
 .stat {
   background: var(--surface);
   border: 1px solid var(--border);
   border-radius: var(--radius-lg);
-  padding: 1rem;
+  padding: 0.6rem 0.7rem;
   transition: border-color 0.15s ease;
+  min-width: 0;
 }
 .stat:hover { border-color: var(--accent); }
 .stat-label {
   color: var(--muted);
-  font-size: 0.74rem;
+  font-size: 0.66rem;
   text-transform: uppercase;
   letter-spacing: 0.06em;
 }
 .stat-value {
-  font-size: 1.35rem;
+  font-size: 1.05rem;
   font-weight: 700;
-  margin-top: 0.35rem;
+  margin-top: 0.2rem;
   word-break: break-word;
 }
-.stat-sub { color: var(--muted); font-size: 0.74rem; margin-top: 0.2rem; word-break: break-word; }
+.stat-sub { color: var(--muted); font-size: 0.68rem; margin-top: 0.15rem; word-break: break-word; }
 .bar {
-  height: 6px;
+  height: 5px;
   background: var(--border);
   border-radius: 999px;
-  margin-top: 0.6rem;
+  margin-top: 0.4rem;
   overflow: hidden;
 }
 .bar > span { display: block; height: 100%; background: var(--accent); border-radius: 999px; }
+
+/* ---- inline-SVG sparklines ---- */
+.srv-spark {
+  display: block;
+  width: 100%;
+  height: 24px;
+  margin-top: 0.4rem;
+}
+.srv-spark-line {
+  stroke: var(--accent);
+  stroke-width: 1.5;
+  vector-effect: non-scaling-stroke;
+}
+.srv-spark-val {
+  font-family: var(--mono);
+  font-size: 0.72rem;
+  font-weight: 700;
+  color: var(--text);
+}
+
+/* ---- CPU block header: usage gauge + sparkline, freq/counts, load ---- */
+.cpu-header {
+  display: grid;
+  grid-template-columns: minmax(180px, 1.4fr) minmax(0, 1fr) minmax(0, 1fr);
+  gap: 0.6rem;
+  align-items: stretch;
+}
+@media (max-width: 760px) {
+  .cpu-header { grid-template-columns: minmax(0, 1fr); }
+}
+.cpu-usage, .cpu-meta, .cpu-load {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 0.6rem 0.7rem;
+  min-width: 0;
+}
+.cpu-usage-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+.cpu-usage-label {
+  color: var(--muted);
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+.cpu-usage-val {
+  font-family: var(--mono);
+  font-size: 1.15rem;
+  font-weight: 700;
+  color: var(--text);
+}
+.cpu-usage .bar { margin-top: 0.4rem; height: 6px; }
+.cpu-meta {
+  display: flex;
+  flex-direction: column;
+  justify-content: center;
+  gap: 0.35rem;
+}
+.cpu-meta-row {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.5rem;
+}
+.cpu-meta-label {
+  color: var(--muted);
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
+.cpu-meta-val {
+  font-family: var(--mono);
+  font-size: 0.82rem;
+  font-weight: 700;
+  color: var(--text);
+  text-align: right;
+}
+/* load average: three terse labelled numbers, visually distinct from usage */
+.cpu-load {
+  display: flex;
+  align-items: center;
+  justify-content: space-around;
+  gap: 0.4rem;
+  text-align: center;
+}
+.cpu-load-cell {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  min-width: 0;
+}
+.cpu-load-val {
+  font-family: var(--mono);
+  font-size: 1.05rem;
+  font-weight: 700;
+  color: var(--text);
+}
+.cpu-load-label {
+  color: var(--muted);
+  font-size: 0.62rem;
+  text-transform: uppercase;
+  letter-spacing: 0.05em;
+}
 
 /* per-core mini bars.
    Fixed column counts (not auto-fill) keep rows full and even instead of
@@ -830,8 +975,8 @@ button.btn:hover,
 .srv-cores {
   display: grid;
   grid-template-columns: repeat(10, 1fr);
-  gap: 0.6rem;
-  margin-top: 0.75rem;
+  gap: 0.4rem;
+  margin-top: 0.6rem;
 }
 @media (max-width: 1100px) {
   .srv-cores { grid-template-columns: repeat(8, 1fr); }
@@ -852,7 +997,7 @@ button.btn:hover,
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 0.45rem 0.5rem;
+  padding: 0.3rem 0.4rem;
 }
 .core-head {
   display: flex;
@@ -873,18 +1018,48 @@ button.btn:hover,
   word-break: break-all;
 }
 
+/* network throughput sparklines (up / down), span the full grid width */
+.net-sparks {
+  grid-column: 1 / -1;
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 0.6rem;
+}
+@media (max-width: 460px) {
+  .net-sparks { grid-template-columns: minmax(0, 1fr); }
+}
+.net-spark {
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  padding: 0.5rem 0.6rem;
+  min-width: 0;
+}
+.net-spark-head {
+  display: flex;
+  align-items: baseline;
+  justify-content: space-between;
+  gap: 0.4rem;
+}
+.net-spark-label {
+  color: var(--muted);
+  font-size: 0.66rem;
+  text-transform: uppercase;
+  letter-spacing: 0.06em;
+}
+
 /* interface address list */
 .srv-ifaces {
   display: grid;
-  grid-template-columns: repeat(auto-fill, minmax(260px, 1fr));
-  gap: 0.6rem;
-  margin-top: 0.75rem;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 200px), 1fr));
+  gap: 0.5rem;
+  margin-top: 0.6rem;
 }
 .iface {
   background: var(--surface-2);
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  padding: 0.5rem 0.65rem;
+  padding: 0.4rem 0.55rem;
 }
 .iface-name {
   font-family: var(--mono);

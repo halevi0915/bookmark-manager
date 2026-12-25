@@ -657,6 +657,21 @@ let serverRingRAF = null; // animation frame for the fill ring
 let serverCycleStart = 0; // timestamp the current refresh cycle began
 let netPrev = null; // { bytes_sent, bytes_recv, t } from the previous sample
 
+// Rolling in-browser history for the inline-SVG sparklines. Each is a plain
+// array of recent samples (newest pushed at the end) capped at SPARK_LEN. They
+// live at module scope like netPrev and are reset together in tabHooks.server
+// when the tab is re-shown, so a fresh visit starts from an empty window.
+const SPARK_LEN = 60; // ~60 samples (~1 min at the 1s default cadence)
+let cpuHist = []; // CPU usage %, y-scale fixed 0-100
+let memHist = []; // RAM used %, y-scale fixed 0-100
+let netUpHist = []; // upload throughput B/s, y-scale = rolling window max
+let netDownHist = []; // download throughput B/s, y-scale = rolling window max
+
+function pushSample(arr, v) {
+  arr.push(v);
+  if (arr.length > SPARK_LEN) arr.shift();
+}
+
 function fmtBytes(n) {
   if (typeof n !== "number" || !isFinite(n)) return "n/a";
   const units = ["B", "KB", "MB", "GB", "TB", "PB"];
@@ -747,11 +762,58 @@ function makeStatTile(label, opts = {}) {
   };
 }
 
-function section(title, body) {
-  return el("div", { class: "srv-section" }, [
+// ---------------------------------------------------------------------------
+// Inline-SVG sparkline.
+//
+// Like the stat tiles, a sparkline is built ONCE: a cached <svg> holding a
+// single <polyline>. Each refresh only rewrites the polyline's `points`
+// attribute (and nothing else), so there is no per-cycle DOM teardown and the
+// flicker fix is preserved. No external charting library is used. The view box
+// is a fixed 100x24 user-space grid; update(samples, max) maps each sample to
+// that box with newest on the right. `max` is the y-axis top (100 for percent
+// metrics, a rolling window max for throughput); a zero/invalid max flattens
+// the line to the baseline instead of dividing by zero.
+const SPARK_W = 100;
+const SPARK_H = 24;
+
+function makeSparkline() {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  svg.setAttribute("class", "srv-spark");
+  svg.setAttribute("viewBox", `0 0 ${SPARK_W} ${SPARK_H}`);
+  svg.setAttribute("preserveAspectRatio", "none");
+  svg.setAttribute("aria-hidden", "true");
+  const line = document.createElementNS(ns, "polyline");
+  line.setAttribute("class", "srv-spark-line");
+  line.setAttribute("fill", "none");
+  svg.appendChild(line);
+  return {
+    node: svg,
+    update(samples, max) {
+      const n = samples.length;
+      if (n === 0) { line.setAttribute("points", ""); return; }
+      const top = typeof max === "number" && max > 0 ? max : 1;
+      // Spread samples across the full width; a single sample sits at the right.
+      const step = n > 1 ? SPARK_W / (n - 1) : 0;
+      const pts = new Array(n);
+      for (let i = 0; i < n; i += 1) {
+        const x = n > 1 ? i * step : SPARK_W;
+        const frac = Math.max(0, Math.min(1, samples[i] / top));
+        const y = SPARK_H - frac * SPARK_H; // 0 at bottom, max at top
+        pts[i] = `${x.toFixed(2)},${y.toFixed(2)}`;
+      }
+      line.setAttribute("points", pts.join(" "));
+    },
+  };
+}
+
+function section(title, body, area) {
+  const node = el("div", { class: "srv-section" }, [
     el("div", { class: "srv-section-title", text: title }),
     body,
   ]);
+  if (area) node.style.gridArea = area;
+  return node;
 }
 
 // Build a single SVG circle whose stroke is drawn as a dash and whose offset
@@ -818,12 +880,19 @@ function buildServerScaffold(root) {
   const netBody = el("div", {});
   const sysBody = el("div", { class: "srv-grid" });
 
+  // The five sections live in a single responsive CSS grid (named areas, see
+  // style.css) so the whole dashboard packs densely and fits a ~1080p desktop
+  // without vertical scroll, reflowing to fewer columns as the width shrinks.
+  const grid = el("div", { class: "srv-layout" }, [
+    section("CPU", cpuBody, "cpu"),
+    section("Memory", memBody, "mem"),
+    section("Disks", diskBody, "disks"),
+    section("Network", netBody, "net"),
+    section("System", sysBody, "sys"),
+  ]);
+
   root.appendChild(topbar);
-  root.appendChild(section("CPU", cpuBody));
-  root.appendChild(section("Memory", memBody));
-  root.appendChild(section("Disks", diskBody));
-  root.appendChild(section("Network", netBody));
-  root.appendChild(section("System", sysBody));
+  root.appendChild(grid);
 
   return { ringFill: fill, countVal, hostEl, platEl, cpuBody, memBody, diskBody, netBody, sysBody };
 }
@@ -836,26 +905,67 @@ let serverEls = null; // cached scaffold references for the current panel
 // recreating `.stat` / `.core` / disk / iface nodes each cycle, which was what
 // replayed the CSS border-color transitions and caused the green flicker.
 
+// CPU block: a compact header consolidating usage % (gauge + sparkline),
+// frequency, physical/logical core counts and the load average (1m/5m/15m),
+// sitting directly above the balanced per-core grid so it reads as one block.
+// Usage (instantaneous %) and load (run-queue) are rendered as visually
+// distinct widgets - a filled % gauge vs three terse labelled numbers - so the
+// difference is self-evident without any explanatory text.
 function renderCpu(body, cpu) {
   let c = serverEls.cpu;
   const cores = Array.isArray(cpu.per_core) ? cpu.per_core : [];
-  const hasFreq = typeof cpu.freq_mhz === "number" && cpu.freq_mhz > 0;
 
-  // (Re)build the stable structure only on first render or when a structural
-  // aspect changed (core count, or whether the optional frequency tile shows).
-  if (!c || c.coreCount !== cores.length || c.hasFreq !== hasFreq) {
+  // (Re)build the stable structure only on first render or when the core count
+  // changes. The header (usage gauge + sparkline + freq + counts + load) is a
+  // fixed shape; freq shows 'n/a' in place when unsupported rather than adding
+  // or removing a tile, so core count is the only structural key.
+  if (!c || c.coreCount !== cores.length) {
     body.textContent = "";
-    const grid = el("div", { class: "srv-grid" });
-    const usage = makeStatTile("CPU usage", { bar: true });
-    const count = makeStatTile("Cores", { sub: true });
-    grid.appendChild(usage.node);
-    grid.appendChild(count.node);
-    let freq = null;
-    if (hasFreq) {
-      freq = makeStatTile("Frequency", { sub: true });
-      grid.appendChild(freq.node);
-    }
-    body.appendChild(grid);
+
+    // --- usage gauge + sparkline ---
+    const usageVal = el("div", { class: "cpu-usage-val", text: "" });
+    const usageBarSpan = el("span", {});
+    const usageBar = el("div", { class: "bar" }, [usageBarSpan]);
+    const spark = makeSparkline();
+    const usageBox = el("div", { class: "cpu-usage" }, [
+      el("div", { class: "cpu-usage-head" }, [
+        el("span", { class: "cpu-usage-label", text: "usage" }),
+        usageVal,
+      ]),
+      usageBar,
+      spark.node,
+    ]);
+
+    // --- freq + phys/logical counts ---
+    const freqVal = el("span", { class: "cpu-meta-val", text: "" });
+    const countVal = el("span", { class: "cpu-meta-val", text: "" });
+    const metaBox = el("div", { class: "cpu-meta" }, [
+      el("div", { class: "cpu-meta-row" }, [
+        el("span", { class: "cpu-meta-label", text: "freq" }),
+        freqVal,
+      ]),
+      el("div", { class: "cpu-meta-row" }, [
+        el("span", { class: "cpu-meta-label", text: "cores (phys / logical)" }),
+        countVal,
+      ]),
+    ]);
+
+    // --- load average: three terse labelled numbers ---
+    const load1 = el("span", { class: "cpu-load-val", text: "" });
+    const load5 = el("span", { class: "cpu-load-val", text: "" });
+    const load15 = el("span", { class: "cpu-load-val", text: "" });
+    const loadCell = (label, valEl) => el("div", { class: "cpu-load-cell" }, [
+      valEl,
+      el("span", { class: "cpu-load-label", text: label }),
+    ]);
+    const loadBox = el("div", { class: "cpu-load" }, [
+      loadCell("load 1m", load1),
+      loadCell("5m", load5),
+      loadCell("15m", load15),
+    ]);
+
+    const header = el("div", { class: "cpu-header" }, [usageBox, metaBox, loadBox]);
+    body.appendChild(header);
 
     const coreTiles = [];
     if (cores.length) {
@@ -875,23 +985,33 @@ function renderCpu(body, cpu) {
       body.appendChild(wrap);
     }
     c = serverEls.cpu = {
-      coreCount: cores.length, hasFreq, usage, count, freq, coreTiles,
+      coreCount: cores.length,
+      usageVal, usageBarSpan, spark,
+      freqVal, countVal, load1, load5, load15,
+      coreTiles,
     };
   }
 
   const pct = Number(cpu.percent) || 0;
-  c.usage.set(`${pct.toFixed(1)}%`, null, pct);
+  c.usageVal.textContent = `${pct.toFixed(1)}%`;
+  c.usageBarSpan.style.width = `${Math.max(0, Math.min(100, pct))}%`;
+  pushSample(cpuHist, pct);
+  c.spark.update(cpuHist, 100); // percent -> fixed 0-100 y-scale
+
+  const hasFreq = typeof cpu.freq_mhz === "number" && cpu.freq_mhz > 0;
+  c.freqVal.textContent = hasFreq ? `${(cpu.freq_mhz / 1000).toFixed(2)} GHz` : "n/a";
 
   const logical = cpu.count_logical;
   const physical = cpu.count_physical;
-  c.count.set(
-    `${physical != null ? physical : "?"} / ${logical != null ? logical : "?"}`,
-    "physical / logical",
-  );
+  c.countVal.textContent =
+    `${physical != null ? physical : "?"} / ${logical != null ? logical : "?"}`;
 
-  if (c.freq) {
-    c.freq.set(`${(cpu.freq_mhz / 1000).toFixed(2)} GHz`, `${Math.round(cpu.freq_mhz)} MHz`);
-  }
+  const load = Array.isArray(cpu.load_average) ? cpu.load_average
+    : (Array.isArray(serverEls.loadAvg) ? serverEls.loadAvg : null);
+  const lv = (i) => (load && load[i] != null ? Number(load[i]).toFixed(2) : "n/a");
+  c.load1.textContent = lv(0);
+  c.load5.textContent = lv(1);
+  c.load15.textContent = lv(2);
 
   cores.forEach((v, i) => {
     const t = c.coreTiles[i];
@@ -908,9 +1028,12 @@ function renderMemory(body, mem) {
     body.textContent = "";
     const ram = makeStatTile("RAM", { sub: true, bar: true });
     const swap = makeStatTile("Swap", { sub: true, bar: true });
+    // RAM-usage % sparkline, built once and updated in place.
+    const spark = makeSparkline();
+    ram.node.appendChild(spark.node);
     body.appendChild(ram.node);
     body.appendChild(swap.node);
-    c = serverEls.mem = { ram, swap };
+    c = serverEls.mem = { ram, swap, spark };
   }
 
   const vpct = Number(mem.percent) || 0;
@@ -919,6 +1042,8 @@ function renderMemory(body, mem) {
     `${vpct.toFixed(1)}% used  \u00b7  ${fmtBytes(mem.available)} available`,
     vpct,
   );
+  pushSample(memHist, vpct);
+  c.spark.update(memHist, 100); // percent -> fixed 0-100 y-scale
   const swap = mem.swap || {};
   const spct = Number(swap.percent) || 0;
   c.swap.set(
@@ -986,8 +1111,35 @@ function renderNetwork(body, netIo, netAddrs) {
     const throughput = makeStatTile("Throughput", { sub: true });
     grid.appendChild(transferred.node);
     grid.appendChild(throughput.node);
+
+    // Up/down throughput sparklines, built ONCE and mutated in place on each
+    // refresh (same flicker-safe pattern as the CPU sparkline).
+    const upSpark = makeSparkline();
+    const downSpark = makeSparkline();
+    const upVal = el("span", { class: "srv-spark-val", text: "\u2191 n/a" });
+    const downVal = el("span", { class: "srv-spark-val", text: "\u2193 n/a" });
+    const sparks = el("div", { class: "net-sparks" }, [
+      el("div", { class: "net-spark" }, [
+        el("div", { class: "net-spark-head" }, [
+          el("span", { class: "net-spark-label", text: "up" }),
+          upVal,
+        ]),
+        upSpark.node,
+      ]),
+      el("div", { class: "net-spark" }, [
+        el("div", { class: "net-spark-head" }, [
+          el("span", { class: "net-spark-label", text: "down" }),
+          downVal,
+        ]),
+        downSpark.node,
+      ]),
+    ]);
+    grid.appendChild(sparks);
     body.appendChild(grid);
-    c = serverEls.net = { transferred, throughput, ifaceKey: null, ifaceWrap: null };
+    c = serverEls.net = {
+      transferred, throughput, upSpark, downSpark, upVal, downVal,
+      ifaceKey: null, ifaceWrap: null,
+    };
   }
 
   c.transferred.set(
@@ -1010,6 +1162,20 @@ function renderNetwork(body, netIo, netAddrs) {
       : `\u2191 ${fmtRate(upRate)}  \u2193 ${fmtRate(downRate)}`,
     "rate since last refresh",
   );
+
+  // Feed the throughput sparklines once a real rate exists (needs two samples).
+  if (upRate != null) {
+    pushSample(netUpHist, upRate);
+    pushSample(netDownHist, downRate);
+    c.upVal.textContent = `\u2191 ${fmtRate(upRate)}`;
+    c.downVal.textContent = `\u2193 ${fmtRate(downRate)}`;
+  }
+  // Throughput has no fixed ceiling, so scale each line to a shared rolling
+  // window max (the larger of up/down peaks) and keep it readable.
+  const winMax = Math.max(1, ...netUpHist, ...netDownHist);
+  c.upSpark.update(netUpHist, winMax);
+  c.downSpark.update(netDownHist, winMax);
+
   if (netIo) {
     netPrev = { bytes_sent: io.bytes_sent, bytes_recv: io.bytes_recv, t: now };
   }
@@ -1039,6 +1205,8 @@ function renderNetwork(body, netIo, netAddrs) {
   }
 }
 
+// System: uptime + boot time + processes. Load average moved into the CPU
+// block, so these three fold compactly into the grid.
 function renderSystem(body, d) {
   let c = serverEls.sys;
   if (!c) {
@@ -1046,14 +1214,10 @@ function renderSystem(body, d) {
     const uptime = makeStatTile("Uptime");
     const boot = makeStatTile("Boot time");
     const procs = makeStatTile("Processes");
-    const load = makeStatTile("load avg (1m / 5m / 15m)");
-    [uptime, boot, procs, load].forEach((t) => body.appendChild(t.node));
-    c = serverEls.sys = { uptime, boot, procs, load };
+    [uptime, boot, procs].forEach((t) => body.appendChild(t.node));
+    c = serverEls.sys = { uptime, boot, procs };
   }
 
-  const load = Array.isArray(d.load_average)
-    ? d.load_average.map((x) => Number(x).toFixed(2)).join("  /  ")
-    : "n/a";
   const bootDate = typeof d.boot_time === "number"
     ? new Date(d.boot_time * 1000).toLocaleString()
     : "n/a";
@@ -1061,7 +1225,6 @@ function renderSystem(body, d) {
   c.uptime.set(fmtDuration(d.uptime_seconds));
   c.boot.set(bootDate);
   c.procs.set(d.processes != null ? String(d.processes) : "n/a");
-  c.load.set(load);
 }
 
 async function refreshServerInfo() {
@@ -1082,6 +1245,9 @@ async function refreshServerInfo() {
   const e = serverEls;
   e.hostEl.textContent = d.hostname || "n/a";
   e.platEl.textContent = d.platform || "";
+  // Load average is a top-level payload key; stash it so renderCpu (which now
+  // owns the load display) can read it without changing its (body, cpu) shape.
+  e.loadAvg = Array.isArray(d.load_average) ? d.load_average : null;
   renderCpu(e.cpuBody, d.cpu || {});
   renderMemory(e.memBody, d.memory || {});
   renderDisks(e.diskBody, d.disks, d.disk_io);
@@ -1132,6 +1298,11 @@ function initServer() {
     stopServerLoop();
     serverEls = null; // rebuild scaffold fresh each time the tab is shown
     netPrev = null; // reset throughput baseline
+    // Reset the rolling sparkline windows so a fresh visit starts empty.
+    cpuHist = [];
+    memHist = [];
+    netUpHist = [];
+    netDownHist = [];
     serverCycleStart = performance.now();
     serverTick();
     animateRing();
